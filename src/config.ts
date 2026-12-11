@@ -32,7 +32,12 @@ export const LIVE_DAYS = 3;
  * donne qu'un booléen.
  *
  * Ce service refuse les appels venus d'un autre site (protection anti-bot), il
- * faut donc le relayer soi-même : voir `ops/freeplaces-relay/`. Laissé vide,
- * l'application se comporte exactement comme avant et compte les trains.
+ * faut donc le relayer soi-même : voir `ops/freeplaces-relay/`.
+ *
+ * En production, la valeur `/freeplaces` vient de `.env.production` (nginx
+ * proxifie ce chemin vers le relais, sur le même domaine). En développement,
+ * elle est vide sauf `.env.local` : l'application se comporte alors exactement
+ * comme avant et compte les trains. Vide, il n'y a pas non plus de vérification
+ * en direct.
  */
 export const FREEPLACES_RELAY = import.meta.env.VITE_FREEPLACES_RELAY ?? "";

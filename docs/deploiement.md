@@ -5,6 +5,7 @@
 - Hôte : pve1, CT 206 (192.168.1.209), utilisateur `root`.
 - Code : `/opt/tgvmax/src`, branche `deploy/ailcope`. Le remote du fork s'appelle `fork` (`origin` pointe l'amont Snownamida).
 - Serveur web : conteneur Docker `tgvmax` (nginx), port 8087 vers 80. Il monte `/opt/tgvmax/src/dist` sur `/usr/share/nginx/html` et `/opt/tgvmax/nginx.conf` comme configuration (dont `location /freeplaces/` vers le relais du CT 211).
+- Relais des places libres : le site l'appelle sous `/freeplaces/` (même domaine, donc sans CORS). La variable `VITE_FREEPLACES_RELAY=/freeplaces` est fixée au build par `.env.production`, versionné dans le dépôt : rien à exporter sur le CT.
 - Public : `tgv.mathys.cc`, via Cloudflare.
 - Versions : Node 20.19.2 sur le CT (vite 8 demande au moins 20.19).
 
@@ -26,6 +27,8 @@ rm -rf dist-new
 curl -s http://127.0.0.1:8087/ | grep -o 'assets/index-[^"]*'
 ```
 
+Le build lit `.env.production` tout seul. Sans lui, le site n'appellerait pas le relais : plus de nombre de places, et aucune vérification en direct (voir section 5).
+
 Ne remplace jamais `src/dist` par un `mv` : le bind mount suit l'ancien dossier et le conteneur continuerait de servir l'ancienne version. On vide le dossier et on recopie dedans.
 
 ## 3. Vérifier
@@ -44,4 +47,8 @@ cp -a dist.avant-AAAAMMJJ/. src/dist/
 
 ## 5. Le reste du CT
 
-Le bulletin quotidien (`ops/watch.py`, cron 07:15) et sa configuration sont décrits dans `ops/README.md`. Aucune variable d'environnement n'est lue par le site.
+Le bulletin quotidien (`ops/watch.py`, cron 07:15) et sa configuration sont décrits dans `ops/README.md`. La seule variable lue par le site est `VITE_FREEPLACES_RELAY`, au build, depuis `.env.production`.
+
+## 6. Le direct (aujourd'hui, demain, après-demain)
+
+Les vues Correspondances et Calendrier confirment les trains de ces trois jours auprès du relais, parce que le jeu ouvert (exporté vers 06:25) retarde sur la réalité. Au-delà, ou si le relais tombe (trois échecs de suite coupent les appels pour la session), elles retombent sur l'open data. Le relais ne traite qu'une requête à la fois : une recherche de correspondances en direct fait au plus 40 appels. Le service worker passe `/freeplaces/` réseau d'abord, pour ne jamais servir une réponse périmée.
