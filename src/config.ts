@@ -20,6 +20,13 @@ export const KOFI_URL = "https://ko-fi.com/snownamida";
 export const KOFI_EMBED_URL = "https://ko-fi.com/snownamida/?hidefeed=true&widget=true&embed=true";
 
 /**
+ * Nombre de jours « en direct », aujourd'hui compris : aujourd'hui, demain et
+ * après-demain. Le jeu ouvert n'est exporté qu'une fois par jour et retarde sur
+ * la réalité ; sur ces jours-là, on confirme les trains auprès du MAX Planner.
+ */
+export const LIVE_DAYS = 3;
+
+/**
  * Relais vers le service « places libres » du MAX Planner officiel, seul endroit
  * qui publie le **nombre de places restantes** par train, là où le dataset ouvert ne
  * donne qu'un booléen.
