@@ -286,6 +286,8 @@ export class DestinationsView implements View {
     for (const r of reachableFrom(trains, station, {
       maxLegs,
       hub: (s) => this.stations.hub(s),
+      transferMinutes: (a, b) => this.stations.transferMinutes(a, b),
+      serves: (e, s) => this.stations.serves(e, s),
     })) {
       if (r.minTransfers === 0 || known.has(r.station)) continue;
       extra.push({

@@ -1,5 +1,11 @@
 import stationsData from "@/assets/data/stations.json";
-import { buildInterchanges } from "@/domain/interchanges";
+import {
+  buildInterchanges,
+  CROSS_CITY_MINUTES,
+  distanceKm,
+  INTERCHANGE_KM,
+  WALK_MINUTES,
+} from "@/domain/interchanges";
 import type { Station } from "@/domain/models";
 import { normalize } from "@/lib/text";
 
@@ -11,6 +17,13 @@ export interface RawStation {
   country: string;
   traffic: number;
   ridership: number;
+  /**
+   * Code gare du jeu de données (ex. `"FRLLE"`), présent seulement sur les
+   * gares précises : celles qu'un nom de ville du jeu range en plusieurs.
+   */
+  code?: string;
+  /** Nom de ville du jeu auquel appartient la gare précise (ex. `"LILLE (intramuros)"`). */
+  city?: string;
 }
 
 /**
@@ -42,8 +55,37 @@ export class StationRepository {
    * l'écrasante majorité des visites n'en a pas besoin.
    */
   hub(name: string): string {
-    this.interchanges ??= buildInterchanges(this.stations);
-    return this.interchanges.get(name) ?? name;
+    // Les gares précises n'entrent pas dans le calcul : leur ville les couvre déjà,
+    // et les mêler ferait de « PARIS EST » l'échangeur de « PARIS NORD » par
+    // simple proximité, alors que le planificateur raisonne par ville.
+    this.interchanges ??= buildInterchanges(this.stations.filter((s) => !s.city));
+    const base = this.byKey.get(normalize(name))?.city ?? name;
+    return this.interchanges.get(base) ?? base;
+  }
+
+  /**
+   * Minutes à ajouter à une correspondance qui arrive en `a` et repart de `b` :
+   * rien dans la même gare, une marche entre deux gares mitoyennes, la traversée
+   * de la ville sinon (Paris Nord → Paris Montparnasse). Une gare inconnue ne
+   * permet pas de mesurer : on compte alors la marche.
+   */
+  transferMinutes(a: string, b: string): number {
+    if (a === b) return 0;
+    const from = this.get(a);
+    const to = this.get(b);
+    if (!from || !to) return WALK_MINUTES;
+    return distanceKm(from, to) <= INTERCHANGE_KM ? WALK_MINUTES : CROSS_CITY_MINUTES;
+  }
+
+  /**
+   * La gare `station` vaut-elle l'extrémité `endpoint` d'une recherche ? Une
+   * gare précise ne vaut qu'elle-même : qui choisit Lille Europe ne veut pas
+   * partir de Lille Flandres. Une ville, ou une gare ordinaire, vaut toutes les
+   * gares de son échangeur, comme avant.
+   */
+  serves(endpoint: string, station: string): boolean {
+    if (!this.get(endpoint)?.city) return true;
+    return normalize(station) === normalize(endpoint);
   }
 
   /** Exact lookup by raw or pretty name (normalized). */

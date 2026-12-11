@@ -17,6 +17,13 @@ describe("query builders", () => {
     );
   });
 
+  it("filtre une gare précise par son code, une ville par son nom", () => {
+    expect(filters.from("LILLE EUROPE")).toBe('origine_iata="FRLLE"');
+    expect(filters.to("PARIS NORD")).toBe('destination_iata="FRPNO"');
+    expect(filters.from("LILLE (intramuros)")).toBe('origine="LILLE (intramuros)"');
+    expect(filters.to("LILLE (intramuros)")).toBe('destination="LILLE (intramuros)"');
+  });
+
   it("joins only truthy clauses with AND", () => {
     expect(and("a", "", "b", undefined, false)).toBe("a AND b");
     expect(and(filters.from("A"), filters.maxSeat())).toBe('origine="A" AND od_happy_card="OUI"');

@@ -32,6 +32,20 @@ export interface JourneyOptions {
   hub?: (station: string) => string;
   /** Marche ajoutée quand la correspondance change de gare. Défaut 10 min. */
   walkMinutes?: number;
+  /**
+   * Temps ajouté à la correspondance entre l'arrivée à `arrivedAt` et le départ
+   * de `leavingFrom`. Par défaut : rien dans la même gare, `walkMinutes` sinon.
+   * Permet de distinguer deux gares qui se touchent de deux gares d'une même
+   * ville qu'il faut traverser.
+   */
+  transferMinutes?: (arrivedAt: string, leavingFrom: string) => number;
+  /**
+   * La gare `station` vaut-elle l'extrémité demandée `endpoint` ? L'échangeur
+   * réunit les gares d'une ville pour les correspondances, mais une recherche
+   * depuis « PARIS NORD » ne doit pas partir de Montparnasse. Par défaut, toute
+   * gare de l'échangeur convient.
+   */
+  serves?: (endpoint: string, station: string) => boolean;
 }
 
 interface Node {
@@ -60,6 +74,8 @@ export function planJourneys(
   const maxResults = opts.maxResults ?? 12;
   const hub = opts.hub ?? ((s: string) => s);
   const walk = opts.walkMinutes ?? WALK_MINUTES;
+  const transfer = opts.transferMinutes ?? ((a: string, b: string) => (a === b ? 0 : walk));
+  const serves = opts.serves ?? ((): boolean => true);
 
   const byOrigin = new Map<string, Train[]>();
   for (const t of trains) {
@@ -97,7 +113,7 @@ export function planJourneys(
   const stack: Node[] = [];
 
   // Seed: every MAX train leaving the origin, pushing in reverse order so LIFO pop explores earliest first.
-  const originTrains = byOrigin.get(hub(from)) ?? [];
+  const originTrains = (byOrigin.get(hub(from)) ?? []).filter((t) => serves(from, t.origin));
   for (let i = originTrains.length - 1; i >= 0; i -= 1) {
     const t = originTrains[i];
     const depAbs = hhmmToMinutes(t.departure);
@@ -114,7 +130,9 @@ export function planJourneys(
     const here = hub(last.destination);
 
     if (here === hub(to)) {
-      journeys.push(toJourney(node));
+      // Arrivé dans l'échangeur : le trajet ne compte que s'il touche la gare
+      // demandée, et l'échangeur déjà visité interdit d'y revenir ensuite.
+      if (serves(to, last.destination)) journeys.push(toJourney(node));
       continue;
     }
     if (node.legs.length >= maxLegs) continue;
@@ -128,7 +146,7 @@ export function planJourneys(
       const t = nextCandidates[i];
       const depAbs = hhmmToMinutes(t.departure);
       // Changer de gare au sein de l'échangeur se fait à pied, pas d'un quai à l'autre.
-      if (depAbs < earliestNext + (t.origin === last.destination ? 0 : walk)) continue;
+      if (depAbs < earliestNext + transfer(last.destination, t.origin)) continue;
       if (node.visited.has(hub(t.destination))) continue; // no loops
       stack.push({
         legs: [...node.legs, t],
@@ -213,6 +231,8 @@ export function reachableFrom(
   const minTransfer = opts.minTransferMinutes ?? 15;
   const hub = opts.hub ?? ((s: string) => s);
   const walk = opts.walkMinutes ?? WALK_MINUTES;
+  const transfer = opts.transferMinutes ?? ((a: string, b: string) => (a === b ? 0 : walk));
+  const serves = opts.serves ?? ((): boolean => true);
 
   const byOrigin = new Map<string, Train[]>();
   for (const t of trains) {
@@ -230,7 +250,7 @@ export function reachableFrom(
   const seen = new Map<string, number>(); // gare → meilleure arrivée déjà explorée
   const stack: Node[] = [];
 
-  const originTrains = byOrigin.get(hub(from)) ?? [];
+  const originTrains = (byOrigin.get(hub(from)) ?? []).filter((t) => serves(from, t.origin));
   for (let i = originTrains.length - 1; i >= 0; i -= 1) {
     const t = originTrains[i];
     const depAbs = hhmmToMinutes(t.departure);
@@ -277,7 +297,7 @@ export function reachableFrom(
     for (let i = nextCandidates.length - 1; i >= 0; i -= 1) {
       const t = nextCandidates[i];
       const depAbs = hhmmToMinutes(t.departure);
-      if (depAbs < earliestNext + (t.origin === last.destination ? 0 : walk)) continue;
+      if (depAbs < earliestNext + transfer(last.destination, t.origin)) continue;
       if (node.visited.has(hub(t.destination))) continue;
       stack.push({
         legs: [...node.legs, t],

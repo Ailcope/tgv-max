@@ -10,6 +10,7 @@ import type {
 } from "@/domain/models";
 import { dateOnly } from "@/lib/dates";
 import type { RawTgvmaxRecord } from "./dto";
+import { preciseName } from "./preciseStations";
 import { and, filters } from "./query";
 import type { SncfApiClient } from "./SncfApiClient";
 
@@ -20,6 +21,9 @@ const TRAIN_FIELDS =
   "date,train_no,heure_depart,heure_arrivee,axe,origine,destination," +
   "origine_iata,destination_iata,od_happy_card";
 
+// Le jeu range plusieurs gares sous un nom de ville (« PARIS (intramuros) ») :
+// leur code, lui, les distingue. Partout où une ligne devient un nom de gare,
+// `preciseName` rend « PARIS NORD » plutôt que la ville, sinon le nom tel quel.
 function toTrain(r: RawTgvmaxRecord): Train {
   return {
     date: dateOnly(r.date),
@@ -27,8 +31,8 @@ function toTrain(r: RawTgvmaxRecord): Train {
     departure: r.heure_depart,
     arrival: r.heure_arrivee,
     axis: r.axe,
-    origin: r.origine,
-    destination: r.destination,
+    origin: preciseName(r.origine, r.origine_iata),
+    destination: preciseName(r.destination, r.destination_iata),
     originCode: r.origine_iata,
     destinationCode: r.destination_iata,
     hasMaxSeat: r.od_happy_card === "OUI",
@@ -41,11 +45,13 @@ interface DateCountRow {
 }
 interface DestRangeRow {
   destination: string;
+  destination_iata: string;
   trains: number;
   days: number;
 }
 interface OrigRangeRow {
   origine: string;
+  origine_iata: string;
   trains: number;
   days: number;
 }
@@ -58,7 +64,9 @@ interface StationDateRow {
   date: string;
   trains: number;
   destination?: string;
+  destination_iata?: string;
   origine?: string;
+  origine_iata?: string;
 }
 
 /** Domain-level access to TGV MAX availability, built on top of {@link SncfApiClient}. */
@@ -118,6 +126,7 @@ export class TgvmaxRepository {
     mode: "from" | "to" = "from",
   ): Promise<StationDateCount[]> {
     const other = mode === "from" ? "destination" : "origine";
+    const code = mode === "from" ? "destination_iata" : "origine_iata";
     const where = and(
       mode === "from" ? filters.from(station) : filters.to(station),
       filters.maxSeat(),
@@ -125,15 +134,18 @@ export class TgvmaxRepository {
     const rows = await this.api.all<StationDateRow>(
       where,
       {
-        groupBy: `${other}, date`,
-        select: `${other}, date, count(*) as trains`,
+        groupBy: `${other}, ${code}, date`,
+        select: `${other}, ${code}, date, count(*) as trains`,
         orderBy: "date",
       },
       6000,
     );
     return rows
       .map((r) => ({
-        station: (mode === "from" ? r.destination : r.origine) ?? "",
+        station:
+          (mode === "from"
+            ? preciseName(r.destination ?? "", r.destination_iata)
+            : preciseName(r.origine ?? "", r.origine_iata)) ?? "",
         date: dateOnly(r.date),
         trains: r.trains,
       }))
@@ -178,13 +190,17 @@ export class TgvmaxRepository {
     const rows = await this.api.all<DestRangeRow>(
       where,
       {
-        groupBy: "destination",
-        select: "destination, count(*) as trains, count(distinct date) as days",
+        groupBy: "destination, destination_iata",
+        select: "destination, destination_iata, count(*) as trains, count(distinct date) as days",
         orderBy: "trains DESC",
       },
       3000,
     );
-    return rows.map((r) => ({ destination: r.destination, trains: r.trains, days: r.days }));
+    return rows.map((r) => ({
+      destination: preciseName(r.destination, r.destination_iata),
+      trains: r.trains,
+      days: r.days,
+    }));
   }
 
   /** Every origin with a MAX seat toward one destination over the whole window (map view). */
@@ -193,13 +209,17 @@ export class TgvmaxRepository {
     const rows = await this.api.all<OrigRangeRow>(
       where,
       {
-        groupBy: "origine",
-        select: "origine, count(*) as trains, count(distinct date) as days",
+        groupBy: "origine, origine_iata",
+        select: "origine, origine_iata, count(*) as trains, count(distinct date) as days",
         orderBy: "trains DESC",
       },
       3000,
     );
-    return rows.map((r) => ({ origin: r.origine, trains: r.trains, days: r.days }));
+    return rows.map((r) => ({
+      origin: preciseName(r.origine, r.origine_iata),
+      trains: r.trains,
+      days: r.days,
+    }));
   }
 
   /** All MAX trains for one O/D across the whole window (round-trip planning). */

@@ -5,6 +5,7 @@ import { durationMinutes, formatDuration } from "@/domain/time";
 import { prettyStation } from "@/lib/text";
 import { el } from "../dom";
 import { seatsChip } from "./tension";
+import { transferLabel } from "./transferLabel";
 
 /** Coloured badge for a network axis (SUD EST, ATLANTIQUE, IC NUIT…). */
 export function axisBadge(axis: string): HTMLElement {
@@ -68,18 +69,17 @@ export function trainRow(t: Train, showOD = false, fastest = false): HTMLElement
  * Ligne d'attente entre deux jambes d'un itinéraire.
  *
  * Une correspondance change parfois de gare : « MASSY TGV » et « MASSY
- * PALAISEAU » sont deux gares mitoyennes que le planificateur raccorde. Il faut
- * le dire, sinon le voyageur attend sur le mauvais quai.
+ * PALAISEAU » sont deux gares mitoyennes que le planificateur raccorde, « PARIS
+ * NORD » et « PARIS MONTPARNASSE » deux gares qu'il faut traverser la ville pour
+ * joindre. Il faut le dire, sinon le voyageur attend sur le mauvais quai.
  */
 export function transferRow(previous: Train, next: Train, minutes: number): HTMLElement {
-  const wait = formatDuration(minutes);
-  const onFoot = previous.destination !== next.origin;
-  return el("div", {
-    class: onFoot ? "jy-wait jy-wait-walk" : "jy-wait",
-    text: onFoot
-      ? `🚶 ${wait} de correspondance, à pied de ${prettyStation(previous.destination)} à ${prettyStation(next.origin)}`
-      : `⏱ ${wait} de correspondance à ${prettyStation(next.origin)}`,
-  });
+  const { changesStation, text } = transferLabel(
+    previous.destination,
+    next.origin,
+    formatDuration(minutes),
+  );
+  return el("div", { class: changesStation ? "jy-wait jy-wait-walk" : "jy-wait", text });
 }
 
 /** Lien de réservation vers SNCF Connect, pré-rempli quand on connaît le trajet. */

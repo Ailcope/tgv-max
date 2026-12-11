@@ -11,7 +11,9 @@ describe("normalize", () => {
 
 describe("prettyStation", () => {
   it("humanizes raw SNCF names", () => {
-    expect(prettyStation("PARIS (intramuros)")).toBe("Paris Centre-Ville");
+    expect(prettyStation("PARIS (intramuros)")).toBe("Paris (toutes gares)");
+    expect(prettyStation("LILLE (intramuros)")).toBe("Lille (toutes gares)");
+    expect(prettyStation("PARIS GARE DE LYON")).toBe("Paris Gare De Lyon");
     expect(prettyStation("MARSEILLE ST CHARLES")).toBe("Marseille St Charles");
     expect(prettyStation("STRASBOURG")).toBe("Strasbourg");
   });

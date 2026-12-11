@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planJourneys, transferWaits } from "@/domain/connections";
+import { planJourneys, reachableFrom, transferWaits } from "@/domain/connections";
 import type { Train } from "@/domain/models";
 
 let no = 0;
@@ -159,6 +159,21 @@ describe("planJourneys : échangeurs", () => {
     expect(planJourneys(trains, "A", "B", { hub, walkMinutes: 20 })).toHaveLength(0);
   });
 
+  it("laisse l'appelant fixer le temps de changement de gare", () => {
+    // 10:00 + 15 + 60 = 11:15 > 10:30 ; avec 5 minutes, 10:20 convient.
+    const slow = { hub, transferMinutes: (a: string, b: string) => (a === b ? 0 : 60) };
+    const quick = { hub, transferMinutes: (a: string, b: string) => (a === b ? 0 : 5) };
+    expect(planJourneys(trains, "A", "B", slow)).toHaveLength(0);
+    expect(planJourneys(trains, "A", "B", quick)).toHaveLength(1);
+  });
+
+  it("applique le même temps de changement aux gares atteignables", () => {
+    const slow = { hub, transferMinutes: (a: string, b: string) => (a === b ? 0 : 60) };
+    const ends = (o: object) => reachableFrom(trains, "A", o).map((r) => r.station);
+    expect(ends({ hub })).toContain("B");
+    expect(ends(slow)).not.toContain("B");
+  });
+
   it("n'ajoute pas de marche quand la correspondance reste dans la même gare", () => {
     const res = planJourneys(
       [train("A", "X1", "08:00", "10:00"), train("X1", "B", "10:15", "12:00")],
@@ -193,5 +208,38 @@ describe("planJourneys : échangeurs", () => {
     );
     expect(res).toHaveLength(1);
     expect(res[0].transfers).toBe(0);
+  });
+});
+
+describe("planJourneys : extrémités précises", () => {
+  // « N » et « M » sont deux gares d'une même ville « P », comme PARIS NORD et
+  // PARIS MONTPARNASSE : un seul échangeur pour les correspondances, mais une
+  // recherche depuis « N » ne doit pas partir de « M ».
+  const hub = (s: string): string => (s === "N" || s === "M" ? "P" : s);
+  const serves = (endpoint: string, station: string): boolean =>
+    endpoint === "N" || endpoint === "M" ? station === endpoint : true;
+  const opts = { hub, serves };
+
+  it("ne part que de la gare demandée", () => {
+    const trains = [train("N", "B", "08:00", "10:00"), train("M", "B", "09:00", "11:00")];
+    const res = planJourneys(trains, "N", "B", opts);
+    expect(res.map((j) => j.legs[0].origin)).toEqual(["N"]);
+  });
+
+  it("n'arrive qu'à la gare demandée", () => {
+    const trains = [train("A", "N", "08:00", "10:00"), train("A", "M", "09:00", "11:00")];
+    const res = planJourneys(trains, "A", "M", opts);
+    expect(res.map((j) => j.legs[0].destination)).toEqual(["M"]);
+  });
+
+  it("garde toutes les gares quand on demande la ville", () => {
+    const trains = [train("N", "B", "08:00", "10:00"), train("M", "B", "09:00", "11:00")];
+    expect(planJourneys(trains, "P", "B", opts)).toHaveLength(2);
+  });
+
+  it("ne part que de la gare demandée pour les gares atteignables", () => {
+    const trains = [train("N", "B", "08:00", "10:00"), train("M", "C", "09:00", "11:00")];
+    const ends = reachableFrom(trains, "N", opts).map((r) => r.station);
+    expect(ends).toEqual(["B"]);
   });
 });

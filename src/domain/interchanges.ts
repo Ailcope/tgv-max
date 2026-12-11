@@ -29,6 +29,13 @@ export const INTERCHANGE_KM = 1;
  */
 export const WALK_MINUTES = 10;
 
+/**
+ * Temps ajouté pour passer d'une gare à une autre de la même ville, quand
+ * elles ne se touchent pas (Paris Nord → Paris Montparnasse) : traversée de
+ * ville en métro ou en RER, valise à la main, avec l'attente et les couloirs.
+ */
+export const CROSS_CITY_MINUTES = 45;
+
 const EARTH_KM = 6371;
 const rad = (deg: number): number => (deg * Math.PI) / 180;
 
