@@ -9,8 +9,8 @@ import type { RawStation } from "./StationRepository";
  */
 export type PreciseStation = RawStation & { code: string; city: string };
 
-const precise = (stationsData as unknown as RawStation[]).filter(
-  (s): s is PreciseStation => Boolean(s.code && s.city),
+const precise = (stationsData as unknown as RawStation[]).filter((s): s is PreciseStation =>
+  Boolean(s.code && s.city),
 );
 const byName = new Map(precise.map((s) => [s.name, s]));
 const byCode = new Map(precise.map((s) => [s.code, s]));
