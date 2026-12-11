@@ -5,6 +5,8 @@ describe("bookingStation", () => {
   it("retire la parenthèse propre au dataset ouvert", () => {
     expect(bookingStation("PARIS (intramuros)")).toBe("Paris");
     expect(bookingStation("LYON (intramuros)")).toBe("Lyon");
+    expect(bookingStation("PARIS GARE DE LYON")).toBe("Paris Gare De Lyon");
+    expect(bookingStation("LILLE EUROPE")).toBe("Lille Europe");
   });
 
   it("remet les noms composés en casse normale", () => {
