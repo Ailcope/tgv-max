@@ -114,3 +114,64 @@ describe("TgvmaxRepository, gares précises", () => {
     expect(o[0].origin).toBe("PARIS EST");
   });
 });
+
+describe("TgvmaxRepository, trains avec ou sans place MAX", () => {
+  /** Faux client qui sait aussi exporter, et compte les appels. */
+  function fakeExportApi(rows: unknown[]) {
+    const exports: Array<{ where: string; select?: string }> = [];
+    const alls: string[] = [];
+    const api = {
+      all: async (where: string) => {
+        alls.push(where);
+        return rows;
+      },
+      exportAll: async (where: string, q: { select?: string }) => {
+        exports.push({ where, select: q.select });
+        return rows;
+      },
+    } as unknown as SncfApiClient;
+    return { api, exports, alls };
+  }
+
+  it("allTrainsAnyOn garde les trains sans place et nomme les gares précises", async () => {
+    const { api, exports } = fakeExportApi([
+      record({ od_happy_card: "NON" }),
+      record({ train_no: "6202", origine: "LILLE (intramuros)", origine_iata: "FRLLE" }),
+    ]);
+    const trains = await new TgvmaxRepository(api).allTrainsAnyOn("2026-12-13");
+    expect(exports[0].where).not.toContain("od_happy_card");
+    expect(exports[0].where).toContain('date>="2026-12-13"');
+    expect(exports[0].select).toContain("origine_iata");
+    expect(trains.map((t) => t.hasMaxSeat)).toEqual([false, true]);
+    expect(trains[1].origin).toBe("LILLE EUROPE");
+    expect(trains[1].originCode).toBe("FRLLE");
+  });
+
+  it("allTrainsAnyOn est mémoïsé, et un échec n'est pas mis en cache", async () => {
+    let n = 0;
+    const api = {
+      exportAll: async () => {
+        n += 1;
+        if (n === 1) throw new Error("boom");
+        return [record({})];
+      },
+    } as unknown as SncfApiClient;
+    const repo = new TgvmaxRepository(api);
+    await expect(repo.allTrainsAnyOn("2026-12-13")).rejects.toThrow("boom");
+    await repo.allTrainsAnyOn("2026-12-13");
+    await repo.allTrainsAnyOn("2026-12-13");
+    expect(n).toBe(2);
+  });
+
+  it("trainsAny interroge un O/D sans filtre sur la place MAX", async () => {
+    const { api, alls } = fakeExportApi([record({ od_happy_card: "NON" })]);
+    const trains = await new TgvmaxRepository(api).trainsAny(
+      "PARIS NORD",
+      "LILLE (intramuros)",
+      "2026-12-13",
+    );
+    expect(alls[0]).toContain('origine_iata="FRPNO"');
+    expect(alls[0]).not.toContain("od_happy_card");
+    expect(trains[0].hasMaxSeat).toBe(false);
+  });
+});
