@@ -1,0 +1,210 @@
+import { describe, expect, it } from "vitest";
+import { planLiveJourneys, type Verifier } from "@/domain/liveJourneys";
+import type { Train } from "@/domain/models";
+
+function train(
+  no: string,
+  [oc, dc]: [string, string],
+  departure: string,
+  arrival: string,
+  hasMaxSeat = false,
+  withCodes = true,
+): Train {
+  return {
+    date: "2026-12-13",
+    trainNo: no,
+    departure,
+    arrival,
+    axis: "NORD",
+    origin: oc,
+    destination: dc,
+    ...(withCodes ? { originCode: oc, destinationCode: dc } : {}),
+    hasMaxSeat,
+  };
+}
+
+/** Vérificateur factice : une table `couple → places par train`, et le journal des appels. */
+function fakeVerifier(table: Record<string, Record<string, number> | null>) {
+  const calls: string[] = [];
+  const verify: Verifier = async (o, d) => {
+    const key = `${o}>${d}`;
+    calls.push(key);
+    return key in table ? table[key] : {};
+  };
+  return { verify, calls };
+}
+
+describe("planLiveJourneys, Lille vers Champagne", () => {
+  // Le jeu ouvert marque tout « complet » ; le direct l'est vraiment, pas le détour par Roissy.
+  const day = [
+    train("9001", ["FRLLE", "FREAH"], "16:00", "19:30"),
+    train("12536", ["FRLLE", "FRMLW"], "17:01", "17:51"),
+    train("5460", ["FRMLW", "FREAH"], "18:25", "18:55"),
+    train("7777", ["FRMLW", "FREAH"], "18:05", "18:40"),
+  ];
+
+  it("écarte le direct complet et confirme le trajet par Roissy", async () => {
+    const { verify } = fakeVerifier({
+      "FRLLE>FREAH": {},
+      "FRLLE>FRMLW": { "12536": 12 },
+      "FRMLW>FREAH": { "5460": 4 },
+    });
+    const res = await planLiveJourneys(day, "FRLLE", "FREAH", {}, verify);
+    expect(res.failed).toBe(false);
+    expect(res.complete).toBe(true);
+    expect(res.journeys).toHaveLength(1);
+    const legs = res.journeys[0].legs;
+    expect(legs.map((l) => l.trainNo)).toEqual(["12536", "5460"]);
+    expect(legs.map((l) => l.seats)).toEqual([12, 4]);
+    expect(legs.every((l) => l.hasMaxSeat)).toBe(true);
+    expect(res.checked).toBe(3);
+  });
+
+  it("ne vérifie pas deux fois le même couple", async () => {
+    const { verify, calls } = fakeVerifier({
+      "FRLLE>FRMLW": { "12536": 1 },
+      "FRMLW>FREAH": { "5460": 1 },
+    });
+    await planLiveJourneys(day, "FRLLE", "FREAH", {}, verify);
+    expect(new Set(calls).size).toBe(calls.length);
+  });
+
+  it("rend aussi un direct confirmé, avec ses places", async () => {
+    const { verify } = fakeVerifier({
+      "FRLLE>FREAH": { "9001": 30 },
+      "FRLLE>FRMLW": {},
+      "FRMLW>FREAH": {},
+    });
+    const res = await planLiveJourneys(day, "FRLLE", "FREAH", {}, verify);
+    expect(res.journeys).toHaveLength(1);
+    expect(res.journeys[0].transfers).toBe(0);
+    expect(res.journeys[0].legs[0].seats).toBe(30);
+  });
+});
+
+describe("planLiveJourneys, budget et échec", () => {
+  it("s'arrête au budget et le dit : complete est faux", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00"),
+      train("2", ["B", "C"], "09:30", "10:30"),
+      train("3", ["C", "D"], "11:00", "12:00"),
+    ];
+    const { verify, calls } = fakeVerifier({
+      "A>B": { "1": 5 },
+      "B>C": { "2": 5 },
+    });
+    const res = await planLiveJourneys(day, "A", "D", {}, verify, { budget: 2 });
+    expect(calls).toHaveLength(2);
+    expect(res.checked).toBe(2);
+    expect(res.complete).toBe(false);
+    expect(res.journeys).toEqual([]);
+  });
+
+  it("limite chaque tour à perRound vérifications lancées ensemble", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00"),
+      train("2", ["B", "C"], "09:30", "10:30"),
+      train("3", ["C", "D"], "11:00", "12:00"),
+    ];
+    let live = 0;
+    let peak = 0;
+    const verify: Verifier = async () => {
+      live += 1;
+      peak = Math.max(peak, live);
+      await Promise.resolve();
+      live -= 1;
+      return { "1": 5, "2": 5, "3": 5 };
+    };
+    const res = await planLiveJourneys(day, "A", "D", {}, verify, { perRound: 2 });
+    expect(peak).toBe(2);
+    expect(res.journeys).toHaveLength(1);
+    expect(res.complete).toBe(true);
+  });
+
+  it("relais en échec : retombe sur l'open data et signale failed", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00", true),
+      train("2", ["A", "B"], "10:00", "11:00", false),
+    ];
+    const { verify } = fakeVerifier({ "A>B": null });
+    const res = await planLiveJourneys(day, "A", "B", {}, verify);
+    expect(res.failed).toBe(true);
+    expect(res.complete).toBe(false);
+    expect(res.journeys.map((j) => j.legs[0].trainNo)).toEqual(["1"]);
+  });
+
+  it("un échec isolé ne fait pas échouer l'ensemble", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00", true),
+      train("2", ["B", "C"], "09:30", "10:30"),
+      train("3", ["A", "C"], "08:00", "11:00"),
+    ];
+    const { verify } = fakeVerifier({ "A>B": null, "B>C": { "2": 3 }, "A>C": {} });
+    const res = await planLiveJourneys(day, "A", "C", {}, verify);
+    expect(res.failed).toBe(false);
+    expect(res.journeys).toHaveLength(1);
+    expect(res.journeys[0].legs.map((l) => l.trainNo)).toEqual(["1", "2"]);
+  });
+
+  it("signale la progression", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00"),
+      train("2", ["B", "C"], "10:00", "11:00"),
+    ];
+    const seen: number[] = [];
+    const { verify } = fakeVerifier({ "A>B": { "1": 1 }, "B>C": { "2": 1 } });
+    await planLiveJourneys(day, "A", "C", {}, verify, undefined, (n) => seen.push(n));
+    expect(seen.at(-1)).toBe(2);
+  });
+});
+
+describe("planLiveJourneys, trains sans code", () => {
+  it("juge un train sans code d'après l'open data, sans rien vérifier", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00", true, false),
+      train("2", ["A", "B"], "10:00", "11:00", false, false),
+    ];
+    const { verify, calls } = fakeVerifier({});
+    const res = await planLiveJourneys(day, "A", "B", {}, verify);
+    expect(calls).toEqual([]);
+    expect(res.checked).toBe(0);
+    expect(res.complete).toBe(true);
+    expect(res.journeys.map((j) => j.legs[0].trainNo)).toEqual(["1"]);
+  });
+
+  it("mélange un train sans code et un train vérifié", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00", true, false),
+      train("2", ["B", "C"], "09:30", "10:30"),
+    ];
+    const { verify, calls } = fakeVerifier({ "B>C": { "2": 2 } });
+    const res = await planLiveJourneys(day, "A", "C", {}, verify);
+    expect(calls).toEqual(["B>C"]);
+    expect(res.journeys).toHaveLength(1);
+  });
+});
+
+describe("planLiveJourneys, objectif", () => {
+  it("s'arrête dès que l'objectif est atteint, sans épuiser le budget", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00"),
+      train("2", ["A", "B"], "10:00", "11:00"),
+      train("3", ["C", "D"], "10:00", "11:00"),
+    ];
+    const { verify, calls } = fakeVerifier({ "A>B": { "1": 5, "2": 5 } });
+    const res = await planLiveJourneys(day, "A", "B", { maxResults: 2 }, verify);
+    expect(res.journeys).toHaveLength(2);
+    expect(calls).toEqual(["A>B"]);
+  });
+
+  it("tronque les confirmés à l'objectif", async () => {
+    const day = [
+      train("1", ["A", "B"], "08:00", "09:00"),
+      train("2", ["A", "B"], "10:00", "11:00"),
+    ];
+    const { verify } = fakeVerifier({ "A>B": { "1": 5, "2": 5 } });
+    const res = await planLiveJourneys(day, "A", "B", { maxResults: 1 }, verify);
+    expect(res.journeys).toHaveLength(1);
+    expect(res.journeys[0].legs[0].trainNo).toBe("1");
+  });
+});
