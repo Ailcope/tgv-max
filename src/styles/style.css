@@ -1901,3 +1901,10 @@ a {
     font-size: 12px;
   }
 }
+
+/* Mention discrète de l'origine d'un résultat : vérifié en direct, partiel, ou
+   repli sur l'open data. Elle complète la phrase du résumé sans la dominer. */
+.live-note {
+  color: var(--muted);
+  font-size: 13px;
+}

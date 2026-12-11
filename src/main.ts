@@ -50,7 +50,7 @@ const app = new App(
     new CalendarView(trips, stations, freePlaces),
     new DestinationsView(trips, stations, freePlaces),
     heatmap,
-    new ConnectionsView(trips, stations),
+    new ConnectionsView(trips, stations, freePlaces),
     new MapView(trips, stations),
     new RoundtripView(trips, stations),
   ],
