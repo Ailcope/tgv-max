@@ -11,6 +11,13 @@ export interface RawStation {
   country: string;
   traffic: number;
   ridership: number;
+  /**
+   * Code gare du jeu de données (ex. `"FRLLE"`), présent seulement sur les
+   * gares précises : celles qu'un nom de ville du jeu range en plusieurs.
+   */
+  code?: string;
+  /** Nom de ville du jeu auquel appartient la gare précise (ex. `"LILLE (intramuros)"`). */
+  city?: string;
 }
 
 /**

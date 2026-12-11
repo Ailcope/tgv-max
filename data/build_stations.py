@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Régénère js/stations.js à partir de sources ouvertes.
+"""Régénère src/assets/data/stations.json à partir de sources ouvertes.
 
 Pipeline :
   1. Liste toutes les gares (origine + destination) du jeu de données SNCF « tgvmax ».
@@ -9,9 +9,13 @@ Pipeline :
   4. Joint la fréquentation annuelle (dataset SNCF « frequentation-gares ») via l'UIC.
   5. Agrège par NOM de gare (une ville = plusieurs quais partagent le même nom,
      ex. « PARIS (intramuros) ») : centroïde, trafic tgvmax, fréquentation cumulée.
-  6. Écrit js/stations.js (tableau trié par trafic).
+  6. Quand un même nom porte plusieurs codes (Paris, Lyon, Lille), ajoute une entrée
+     « gare précise » par code, avec `code` et `city` : le nom de ville reste, et le
+     visiteur peut aussi choisir Lille Europe ou Paris Nord (voir PRECISE_NAMES).
+  7. Écrit src/assets/data/stations.json (tableau trié par trafic).
 
-Champs par gare : n=nom, lat, lon, c=pays, t=trafic tgvmax, f=voyageurs/an, k=clé recherche.
+Champs par gare : name, lat, lon, country, traffic (trafic tgvmax en origine),
+ridership (voyageurs/an) ; en plus, pour une gare précise : code, city.
 
 Usage :  python3 data/build_stations.py     (depuis la racine du projet)
 """
@@ -28,6 +32,15 @@ PATCH = {
     "DEBGB": (52.54874, 13.38860), "DEQLI": (48.93447, 8.95584),
     "FRKGD": (48.75970, 5.59060), "FRLPZ": (49.01860, 5.28610),
     "FRSHY": (48.88940, 5.54420), "FRSHZ": (48.91670, 5.41670), "FRSIA": (48.83580, 5.53110),
+}
+
+# Noms des gares précises, pour les noms du jeu qui portent plusieurs codes.
+PRECISE_NAMES = {
+    "FRLLE": "LILLE EUROPE", "FRADJ": "LILLE FLANDRES",
+    "FRLPD": "LYON PART DIEU", "FRLPE": "LYON PERRACHE",
+    "FRPLY": "PARIS GARE DE LYON", "FRPMO": "PARIS MONTPARNASSE",
+    "FRPNO": "PARIS NORD", "FRPST": "PARIS EST",
+    "FRPAZ": "PARIS AUSTERLITZ", "FRPBE": "PARIS BERCY",
 }
 
 
@@ -62,11 +75,11 @@ def num(x):
 
 
 def main():
-    print("1/6  gares du jeu de données…")
+    print("1/7  gares du jeu de données…")
     stations = {**group_pairs("origine_iata", "origine"), **group_pairs("destination_iata", "destination")}
     print(f"     {len(stations)} codes")
 
-    print("2/6  coordonnées + UIC trainline-eu…")
+    print("2/7  coordonnées + UIC trainline-eu…")
     raw = urllib.request.urlopen(TRAINLINE, context=CTX, timeout=180).read().decode("utf-8")
     by_sncf, uic_by_sncf = {}, {}
     for row in csv.DictReader(io.StringIO(raw), delimiter=";"):
@@ -77,7 +90,7 @@ def main():
         if sid and uic:
             uic_by_sncf[sid] = uic[:7]  # 7 chiffres (sans clé de contrôle)
 
-    print("3/6  jointure + corrections…")
+    print("3/7  jointure + corrections…")
     geo = {}
     for code, name in stations.items():
         if code in by_sncf:
@@ -87,17 +100,21 @@ def main():
         else:
             print("     ! manquant :", code, name)
 
-    print("4/6  fréquentation annuelle…")
+    print("4/7  fréquentation annuelle…")
     freq7 = {}
     for r in fetch_json(FREQ):
         uic = str(r.get("code_uic_complet") or "").strip()
-        v = num(r.get("total_voyageurs_2024")) or num(r.get("total_voyageurs_2023"))
+        # Le jeu ne publie plus que l'année la plus récente : 2025 en dernier recours.
+        v = (num(r.get("total_voyageurs_2024")) or num(r.get("total_voyageurs_2023"))
+             or num(r.get("total_voyageurs_2025")))
         if len(uic) >= 7 and v is not None:
             freq7[uic[:7]] = v
 
-    print("5/6  agrégation par nom…")
+    print("5/7  agrégation par nom…")
     traf_url = API + "?" + urllib.parse.urlencode({"select": "origine,count(*) as n", "group_by": "origine", "order_by": "n DESC", "limit": 100})
     traf = {r["origine"]: r["n"] for r in fetch_json(traf_url).get("results", [])}
+    traf_code_url = API + "?" + urllib.parse.urlencode({"select": "origine_iata,count(*) as n", "group_by": "origine_iata", "order_by": "n DESC", "limit": 100})
+    traf_code = {r["origine_iata"]: r["n"] for r in fetch_json(traf_code_url).get("results", [])}
     pts = defaultdict(list)   # nom -> [(lat, lon)]
     country = {}              # nom -> pays
     fsum = defaultdict(int)   # nom -> fréquentation cumulée
@@ -114,13 +131,32 @@ def main():
             "lon": round(st.mean(p[1] for p in plist), 5),
             "c": country[name], "t": traf.get(name, 0), "f": fsum[name], "k": norm(name),
         })
+
+    print("6/7  gares précises (un nom, plusieurs codes)…")
+    codes_by_name = defaultdict(list)
+    for code, (name, _lat, _lon) in geo.items():
+        codes_by_name[name].append(code)
+    precise = []
+    for name, codes in codes_by_name.items():
+        if len(codes) < 2:
+            continue
+        for code in codes:
+            _name, lat, lon = geo[code]
+            precise.append({
+                "n": PRECISE_NAMES.get(code, f"{name} {code}"), "lat": round(lat, 6),
+                "lon": round(lon, 6), "c": code[:2], "t": traf_code.get(code, 0),
+                "f": freq7.get(uic_by_sncf.get(code), 0), "k": norm(PRECISE_NAMES.get(code, name)),
+                "code": code, "city": name,
+            })
+    rows.extend(precise)
     rows.sort(key=lambda r: -r["t"])
 
-    print("6/6  écriture src/assets/data/stations.json…")
+    print("7/7  écriture src/assets/data/stations.json…")
     os.makedirs("src/assets/data", exist_ok=True)
     payload = [
         {"name": r["n"], "lat": r["lat"], "lon": r["lon"],
-         "country": r["c"], "traffic": r["t"], "ridership": r["f"]}
+         "country": r["c"], "traffic": r["t"], "ridership": r["f"],
+         **({"code": r["code"], "city": r["city"]} if "code" in r else {})}
         for r in rows
     ]
     with open("src/assets/data/stations.json", "w") as f:

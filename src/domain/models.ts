@@ -12,6 +12,13 @@ export interface Station {
   traffic: number;
   /** Annual ridership (passengers/year); `0` when unknown (e.g. foreign stations). */
   ridership: number;
+  /**
+   * Code gare du jeu de données (ex. `"FRLLE"`), présent seulement sur les
+   * gares précises : celles qu'un nom de ville du jeu range en plusieurs.
+   */
+  code?: string;
+  /** Nom de ville du jeu auquel appartient la gare précise (ex. `"LILLE (intramuros)"`). */
+  city?: string;
   /** Normalized search key (accent/paren-insensitive, uppercase). */
   searchKey: string;
 }
