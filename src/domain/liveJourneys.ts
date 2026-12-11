@@ -142,3 +142,43 @@ export async function planLiveJourneys(
     if (okInRound === 0 && succeeded === 0) abandoned = true;
   }
 }
+
+/**
+ * Les trains d'une journée qui ont des places **en direct**, avec leur nombre.
+ *
+ * Pour le calendrier : un seul O/D, donc une poignée de couples de codes
+ * (une ville compte plusieurs gares), tous vérifiés ensemble. Même règle de
+ * repli que {@link planLiveJourneys} : un train sans code, ou dont le couple n'a
+ * pas pu être vérifié, est jugé d'après l'open data. `verified` compte les
+ * couples réellement vérifiés ; à zéro, il n'y a rien de « direct » à afficher.
+ */
+export async function confirmDay(
+  trains: Train[],
+  verify: Verifier,
+): Promise<{ trains: Train[]; verified: number }> {
+  const pairs = new Map<string, [string, string]>();
+  for (const t of trains) {
+    if (t.originCode && t.destinationCode) {
+      pairs.set(pairKey(t.originCode, t.destinationCode), [t.originCode, t.destinationCode]);
+    }
+  }
+  const results = new Map<string, Record<string, number> | null>();
+  await Promise.all(
+    [...pairs].map(async ([key, [o, d]]) => {
+      results.set(key, await verify(o, d).catch(() => null));
+    }),
+  );
+  const kept: Train[] = [];
+  for (const t of trains) {
+    const res =
+      t.originCode && t.destinationCode
+        ? results.get(pairKey(t.originCode, t.destinationCode))
+        : null;
+    if (!res) {
+      if (t.hasMaxSeat) kept.push(t);
+    } else if ((res[t.trainNo] ?? 0) > 0) {
+      kept.push({ ...t, hasMaxSeat: true, seats: res[t.trainNo] });
+    }
+  }
+  return { trains: kept, verified: [...results.values()].filter((r) => r !== null).length };
+}

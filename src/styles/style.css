@@ -1908,3 +1908,29 @@ a {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* Jour vérifié en direct sur le calendrier : une mention minuscule, au même
+   niveau que le nombre de places, sans changer la couleur de la case. */
+.cell-direct {
+  align-self: flex-end;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  line-height: 1.1;
+}
+.lvl4 .cell-direct {
+  color: #eafff0;
+}
+/* Trop étroit pour le mot : la case garde l'infobulle et une pastille. */
+@media (max-width: 640px) {
+  .cell-direct {
+    font-size: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--violet);
+    opacity: 0.8;
+  }
+}

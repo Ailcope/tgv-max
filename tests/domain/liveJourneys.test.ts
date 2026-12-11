@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planLiveJourneys, type Verifier } from "@/domain/liveJourneys";
+import { confirmDay, planLiveJourneys, type Verifier } from "@/domain/liveJourneys";
 import type { Train } from "@/domain/models";
 
 function train(
@@ -206,5 +206,34 @@ describe("planLiveJourneys, objectif", () => {
     const res = await planLiveJourneys(day, "A", "B", { maxResults: 1 }, verify);
     expect(res.journeys).toHaveLength(1);
     expect(res.journeys[0].legs[0].trainNo).toBe("1");
+  });
+});
+
+describe("confirmDay", () => {
+  const day = [
+    train("1", ["A", "B"], "08:00", "09:00"),
+    train("2", ["A", "B"], "10:00", "11:00", true),
+    train("3", ["A", "C"], "10:00", "12:00", true),
+    train("4", ["A", "B"], "12:00", "13:00", true, false),
+  ];
+
+  it("garde les trains qui ont des places en direct, avec leur nombre", async () => {
+    const { verify, calls } = fakeVerifier({ "A>B": { "1": 7 }, "A>C": {} });
+    const res = await confirmDay(day, verify);
+    // Le 1 est ouvert en direct malgré l'open data, le 2 est complet malgré lui, le 4 n'a pas de code.
+    expect(res.trains.map((t) => [t.trainNo, t.seats])).toEqual([
+      ["1", 7],
+      ["4", undefined],
+    ]);
+    expect(res.trains.every((t) => t.hasMaxSeat)).toBe(true);
+    expect(res.verified).toBe(2);
+    expect(calls.sort()).toEqual(["A>B", "A>C"]);
+  });
+
+  it("retombe sur l'open data quand tout échoue, et ne compte aucune vérification", async () => {
+    const { verify } = fakeVerifier({ "A>B": null, "A>C": null });
+    const res = await confirmDay(day, verify);
+    expect(res.verified).toBe(0);
+    expect(res.trains.map((t) => t.trainNo)).toEqual(["2", "3", "4"]);
   });
 });
