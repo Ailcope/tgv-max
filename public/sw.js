@@ -12,7 +12,8 @@
  *   d'abord. Il ne change qu'entre deux versions, et l'attente réseau ne se
  *   justifie pas ; la version fraîche est rangée en arrière-plan pour la fois
  *   suivante.
- * - **Les données SNCF** : le réseau d'abord, le cache en secours. Une place
+ * - **Les données SNCF** et le relais des places libres (`/freeplaces/`, servi
+ *   sous la même origine) : le réseau d'abord, le cache en secours. Une place
  *   affichée d'après une réponse d'hier vaut mieux qu'un écran vide, mais on
  *   ne la préfère jamais à la réponse du jour.
  *
@@ -101,6 +102,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.origin === self.location.origin) {
+    // Le relais des places libres est servi sous la même origine, mais ce n'est
+    // pas du site : ses réponses changent à la minute. Le cache d'abord les
+    // rendrait périmées, et une place « en direct » vieille d'une heure ne vaut
+    // rien. Réseau d'abord, comme les autres données.
+    if (url.pathname.includes("/freeplaces/")) {
+      event.respondWith(dataFirst(request));
+      return;
+    }
     event.respondWith(shellFirst(request));
     return;
   }
