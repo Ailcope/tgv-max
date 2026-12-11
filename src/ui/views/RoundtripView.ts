@@ -320,7 +320,11 @@ export class RoundtripView implements View {
     const late = Number(this.lateSelect.value);
     const outbound: JourneysByDate = {};
     const inbound: JourneysByDate = {};
-    const opts = { maxLegs, hub: (s: string) => this.stations.hub(s) };
+    const opts = {
+      maxLegs,
+      hub: (s: string) => this.stations.hub(s),
+      transferMinutes: (a: string, b: string) => this.stations.transferMinutes(a, b),
+    };
     for (const [date, trains] of days) {
       if (departDates.includes(date)) {
         const found = planJourneys(trains, from, to, opts).filter(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planJourneys, transferWaits } from "@/domain/connections";
+import { planJourneys, reachableFrom, transferWaits } from "@/domain/connections";
 import type { Train } from "@/domain/models";
 
 let no = 0;
@@ -157,6 +157,21 @@ describe("planJourneys : échangeurs", () => {
   it("ajoute le temps de marche au temps de correspondance", () => {
     // 10:00 + 15 min de correspondance + 20 min de marche = 10:35 > 10:30.
     expect(planJourneys(trains, "A", "B", { hub, walkMinutes: 20 })).toHaveLength(0);
+  });
+
+  it("laisse l'appelant fixer le temps de changement de gare", () => {
+    // 10:00 + 15 + 60 = 11:15 > 10:30 ; avec 5 minutes, 10:20 convient.
+    const slow = { hub, transferMinutes: (a: string, b: string) => (a === b ? 0 : 60) };
+    const quick = { hub, transferMinutes: (a: string, b: string) => (a === b ? 0 : 5) };
+    expect(planJourneys(trains, "A", "B", slow)).toHaveLength(0);
+    expect(planJourneys(trains, "A", "B", quick)).toHaveLength(1);
+  });
+
+  it("applique le même temps de changement aux gares atteignables", () => {
+    const slow = { hub, transferMinutes: (a: string, b: string) => (a === b ? 0 : 60) };
+    const ends = (o: object) => reachableFrom(trains, "A", o).map((r) => r.station);
+    expect(ends({ hub })).toContain("B");
+    expect(ends(slow)).not.toContain("B");
   });
 
   it("n'ajoute pas de marche quand la correspondance reste dans la même gare", () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CROSS_CITY_MINUTES, WALK_MINUTES } from "@/domain/interchanges";
 import { StationRepository, type RawStation } from "@/data/StationRepository";
 
 const fixture: RawStation[] = [
@@ -74,5 +75,68 @@ describe("StationRepository.hub", () => {
 
   it("rend le nom tel quel pour une gare inconnue", () => {
     expect(repo.hub("NOWHERE")).toBe("NOWHERE");
+  });
+});
+
+describe("StationRepository : gares précises", () => {
+  const precise: RawStation[] = [
+    ...fixture,
+    {
+      name: "PARIS NORD",
+      lat: 48.880185,
+      lon: 2.355151,
+      country: "FR",
+      traffic: 30,
+      ridership: 9,
+      code: "FRPNO",
+      city: "PARIS (intramuros)",
+    },
+    {
+      name: "PARIS EST",
+      lat: 48.876742,
+      lon: 2.358424,
+      country: "FR",
+      traffic: 20,
+      ridership: 8,
+      code: "FRPST",
+      city: "PARIS (intramuros)",
+    },
+    {
+      name: "PARIS MONTPARNASSE",
+      lat: 48.841172,
+      lon: 2.320514,
+      country: "FR",
+      traffic: 10,
+      ridership: 7,
+      code: "FRPMO",
+      city: "PARIS (intramuros)",
+    },
+  ];
+  const r = new StationRepository(precise);
+
+  it("rend à une gare précise l'échangeur de sa ville", () => {
+    expect(r.hub("PARIS NORD")).toBe("PARIS (intramuros)");
+    expect(r.hub("PARIS MONTPARNASSE")).toBe(r.hub("PARIS (intramuros)"));
+  });
+
+  it("n'altère pas les échangeurs des autres gares", () => {
+    expect(r.hub("MASSY PALAISEAU")).toBe("MASSY TGV");
+    expect(r.hub("MARSEILLE BLANCARDE")).toBe("MARSEILLE BLANCARDE");
+  });
+
+  it("retrouve les gares précises par nom", () => {
+    expect(r.get("Paris Nord")?.code).toBe("FRPNO");
+  });
+
+  it("transferMinutes : 0 dans la même gare, une marche entre gares mitoyennes, la traversée sinon", () => {
+    expect(r.transferMinutes("PARIS NORD", "PARIS NORD")).toBe(0);
+    // Gare du Nord et Gare de l'Est sont à moins d'un kilomètre.
+    expect(r.transferMinutes("PARIS NORD", "PARIS EST")).toBe(WALK_MINUTES);
+    expect(r.transferMinutes("PARIS NORD", "PARIS MONTPARNASSE")).toBe(CROSS_CITY_MINUTES);
+    expect(r.transferMinutes("MASSY TGV", "MASSY PALAISEAU")).toBe(WALK_MINUTES);
+  });
+
+  it("transferMinutes : marche par défaut pour une gare inconnue", () => {
+    expect(r.transferMinutes("NOWHERE", "PARIS NORD")).toBe(WALK_MINUTES);
   });
 });

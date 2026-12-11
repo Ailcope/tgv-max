@@ -32,6 +32,13 @@ export interface JourneyOptions {
   hub?: (station: string) => string;
   /** Marche ajoutée quand la correspondance change de gare. Défaut 10 min. */
   walkMinutes?: number;
+  /**
+   * Temps ajouté à la correspondance entre l'arrivée à `arrivedAt` et le départ
+   * de `leavingFrom`. Par défaut : rien dans la même gare, `walkMinutes` sinon.
+   * Permet de distinguer deux gares qui se touchent de deux gares d'une même
+   * ville qu'il faut traverser.
+   */
+  transferMinutes?: (arrivedAt: string, leavingFrom: string) => number;
 }
 
 interface Node {
@@ -60,6 +67,7 @@ export function planJourneys(
   const maxResults = opts.maxResults ?? 12;
   const hub = opts.hub ?? ((s: string) => s);
   const walk = opts.walkMinutes ?? WALK_MINUTES;
+  const transfer = opts.transferMinutes ?? ((a: string, b: string) => (a === b ? 0 : walk));
 
   const byOrigin = new Map<string, Train[]>();
   for (const t of trains) {
@@ -128,7 +136,7 @@ export function planJourneys(
       const t = nextCandidates[i];
       const depAbs = hhmmToMinutes(t.departure);
       // Changer de gare au sein de l'échangeur se fait à pied, pas d'un quai à l'autre.
-      if (depAbs < earliestNext + (t.origin === last.destination ? 0 : walk)) continue;
+      if (depAbs < earliestNext + transfer(last.destination, t.origin)) continue;
       if (node.visited.has(hub(t.destination))) continue; // no loops
       stack.push({
         legs: [...node.legs, t],
@@ -213,6 +221,7 @@ export function reachableFrom(
   const minTransfer = opts.minTransferMinutes ?? 15;
   const hub = opts.hub ?? ((s: string) => s);
   const walk = opts.walkMinutes ?? WALK_MINUTES;
+  const transfer = opts.transferMinutes ?? ((a: string, b: string) => (a === b ? 0 : walk));
 
   const byOrigin = new Map<string, Train[]>();
   for (const t of trains) {
@@ -277,7 +286,7 @@ export function reachableFrom(
     for (let i = nextCandidates.length - 1; i >= 0; i -= 1) {
       const t = nextCandidates[i];
       const depAbs = hhmmToMinutes(t.departure);
-      if (depAbs < earliestNext + (t.origin === last.destination ? 0 : walk)) continue;
+      if (depAbs < earliestNext + transfer(last.destination, t.origin)) continue;
       if (node.visited.has(hub(t.destination))) continue;
       stack.push({
         legs: [...node.legs, t],
