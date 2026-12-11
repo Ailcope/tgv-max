@@ -324,6 +324,7 @@ export class RoundtripView implements View {
       maxLegs,
       hub: (s: string) => this.stations.hub(s),
       transferMinutes: (a: string, b: string) => this.stations.transferMinutes(a, b),
+      serves: (e: string, s: string) => this.stations.serves(e, s),
     };
     for (const [date, trains] of days) {
       if (departDates.includes(date)) {

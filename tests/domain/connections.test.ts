@@ -210,3 +210,36 @@ describe("planJourneys : échangeurs", () => {
     expect(res[0].transfers).toBe(0);
   });
 });
+
+describe("planJourneys : extrémités précises", () => {
+  // « N » et « M » sont deux gares d'une même ville « P », comme PARIS NORD et
+  // PARIS MONTPARNASSE : un seul échangeur pour les correspondances, mais une
+  // recherche depuis « N » ne doit pas partir de « M ».
+  const hub = (s: string): string => (s === "N" || s === "M" ? "P" : s);
+  const serves = (endpoint: string, station: string): boolean =>
+    endpoint === "N" || endpoint === "M" ? station === endpoint : true;
+  const opts = { hub, serves };
+
+  it("ne part que de la gare demandée", () => {
+    const trains = [train("N", "B", "08:00", "10:00"), train("M", "B", "09:00", "11:00")];
+    const res = planJourneys(trains, "N", "B", opts);
+    expect(res.map((j) => j.legs[0].origin)).toEqual(["N"]);
+  });
+
+  it("n'arrive qu'à la gare demandée", () => {
+    const trains = [train("A", "N", "08:00", "10:00"), train("A", "M", "09:00", "11:00")];
+    const res = planJourneys(trains, "A", "M", opts);
+    expect(res.map((j) => j.legs[0].destination)).toEqual(["M"]);
+  });
+
+  it("garde toutes les gares quand on demande la ville", () => {
+    const trains = [train("N", "B", "08:00", "10:00"), train("M", "B", "09:00", "11:00")];
+    expect(planJourneys(trains, "P", "B", opts)).toHaveLength(2);
+  });
+
+  it("ne part que de la gare demandée pour les gares atteignables", () => {
+    const trains = [train("N", "B", "08:00", "10:00"), train("M", "C", "09:00", "11:00")];
+    const ends = reachableFrom(trains, "N", opts).map((r) => r.station);
+    expect(ends).toEqual(["B"]);
+  });
+});

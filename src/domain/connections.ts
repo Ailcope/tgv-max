@@ -39,6 +39,13 @@ export interface JourneyOptions {
    * ville qu'il faut traverser.
    */
   transferMinutes?: (arrivedAt: string, leavingFrom: string) => number;
+  /**
+   * La gare `station` vaut-elle l'extrémité demandée `endpoint` ? L'échangeur
+   * réunit les gares d'une ville pour les correspondances, mais une recherche
+   * depuis « PARIS NORD » ne doit pas partir de Montparnasse. Par défaut, toute
+   * gare de l'échangeur convient.
+   */
+  serves?: (endpoint: string, station: string) => boolean;
 }
 
 interface Node {
@@ -68,6 +75,7 @@ export function planJourneys(
   const hub = opts.hub ?? ((s: string) => s);
   const walk = opts.walkMinutes ?? WALK_MINUTES;
   const transfer = opts.transferMinutes ?? ((a: string, b: string) => (a === b ? 0 : walk));
+  const serves = opts.serves ?? ((): boolean => true);
 
   const byOrigin = new Map<string, Train[]>();
   for (const t of trains) {
@@ -105,7 +113,7 @@ export function planJourneys(
   const stack: Node[] = [];
 
   // Seed: every MAX train leaving the origin, pushing in reverse order so LIFO pop explores earliest first.
-  const originTrains = byOrigin.get(hub(from)) ?? [];
+  const originTrains = (byOrigin.get(hub(from)) ?? []).filter((t) => serves(from, t.origin));
   for (let i = originTrains.length - 1; i >= 0; i -= 1) {
     const t = originTrains[i];
     const depAbs = hhmmToMinutes(t.departure);
@@ -122,7 +130,9 @@ export function planJourneys(
     const here = hub(last.destination);
 
     if (here === hub(to)) {
-      journeys.push(toJourney(node));
+      // Arrivé dans l'échangeur : le trajet ne compte que s'il touche la gare
+      // demandée, et l'échangeur déjà visité interdit d'y revenir ensuite.
+      if (serves(to, last.destination)) journeys.push(toJourney(node));
       continue;
     }
     if (node.legs.length >= maxLegs) continue;
@@ -222,6 +232,7 @@ export function reachableFrom(
   const hub = opts.hub ?? ((s: string) => s);
   const walk = opts.walkMinutes ?? WALK_MINUTES;
   const transfer = opts.transferMinutes ?? ((a: string, b: string) => (a === b ? 0 : walk));
+  const serves = opts.serves ?? ((): boolean => true);
 
   const byOrigin = new Map<string, Train[]>();
   for (const t of trains) {
@@ -239,7 +250,7 @@ export function reachableFrom(
   const seen = new Map<string, number>(); // gare → meilleure arrivée déjà explorée
   const stack: Node[] = [];
 
-  const originTrains = byOrigin.get(hub(from)) ?? [];
+  const originTrains = (byOrigin.get(hub(from)) ?? []).filter((t) => serves(from, t.origin));
   for (let i = originTrains.length - 1; i >= 0; i -= 1) {
     const t = originTrains[i];
     const depAbs = hhmmToMinutes(t.departure);

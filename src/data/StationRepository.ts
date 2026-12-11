@@ -77,6 +77,17 @@ export class StationRepository {
     return distanceKm(from, to) <= INTERCHANGE_KM ? WALK_MINUTES : CROSS_CITY_MINUTES;
   }
 
+  /**
+   * La gare `station` vaut-elle l'extrémité `endpoint` d'une recherche ? Une
+   * gare précise ne vaut qu'elle-même : qui choisit Lille Europe ne veut pas
+   * partir de Lille Flandres. Une ville, ou une gare ordinaire, vaut toutes les
+   * gares de son échangeur, comme avant.
+   */
+  serves(endpoint: string, station: string): boolean {
+    if (!this.get(endpoint)?.city) return true;
+    return normalize(station) === normalize(endpoint);
+  }
+
   /** Exact lookup by raw or pretty name (normalized). */
   get(name: string): Station | undefined {
     return this.byKey.get(normalize(name));

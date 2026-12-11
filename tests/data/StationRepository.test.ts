@@ -136,6 +136,15 @@ describe("StationRepository : gares précises", () => {
     expect(r.transferMinutes("MASSY TGV", "MASSY PALAISEAU")).toBe(WALK_MINUTES);
   });
 
+  it("serves : une gare précise ne vaut qu'elle-même, une ville vaut toutes ses gares", () => {
+    expect(r.serves("PARIS NORD", "PARIS NORD")).toBe(true);
+    expect(r.serves("PARIS NORD", "PARIS MONTPARNASSE")).toBe(false);
+    expect(new StationRepository().serves("LILLE EUROPE", "LILLE FLANDRES")).toBe(false);
+    expect(r.serves("PARIS (intramuros)", "PARIS EST")).toBe(true);
+    // Les gares mitoyennes gardent leur comportement : l'une vaut l'autre.
+    expect(r.serves("MASSY PALAISEAU", "MASSY TGV")).toBe(true);
+  });
+
   it("transferMinutes : marche par défaut pour une gare inconnue", () => {
     expect(r.transferMinutes("NOWHERE", "PARIS NORD")).toBe(WALK_MINUTES);
   });

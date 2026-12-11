@@ -154,6 +154,7 @@ export class ConnectionsView implements View {
         minTransferMinutes: Number(this.transferSelect.value),
         hub: (s) => this.stations.hub(s),
         transferMinutes: (a, b) => this.stations.transferMinutes(a, b),
+        serves: (e, s) => this.stations.serves(e, s),
       });
       this.loaded = true;
       this.render(from, to, date, this.journeys);
