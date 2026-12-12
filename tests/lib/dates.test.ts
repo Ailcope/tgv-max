@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { addDays, dateOnly, frDate, iso, isWeekend, nextSaturday, parseISO } from "@/lib/dates";
+import {
+  addDays,
+  dateOnly,
+  frDate,
+  iso,
+  isLiveDate,
+  isWeekend,
+  nextSaturday,
+  parseISO,
+} from "@/lib/dates";
 
 describe("dates", () => {
   it("formats and parses ISO dates in local time", () => {
@@ -27,5 +36,25 @@ describe("dates", () => {
     expect(isWeekend("2026-07-04")).toBe(true); // Saturday
     expect(isWeekend("2026-07-05")).toBe(true); // Sunday
     expect(isWeekend("2026-07-06")).toBe(false); // Monday
+  });
+});
+
+describe("isLiveDate", () => {
+  const now = new Date(2026, 11, 12); // sam. 12 déc. 2026
+
+  it("couvre aujourd'hui, demain et après-demain", () => {
+    expect(isLiveDate("2026-12-12", now)).toBe(true);
+    expect(isLiveDate("2026-12-13", now)).toBe(true);
+    expect(isLiveDate("2026-12-14", now)).toBe(true);
+  });
+
+  it("laisse le reste à l'open data", () => {
+    expect(isLiveDate("2026-12-15", now)).toBe(false);
+    expect(isLiveDate("2026-12-11", now)).toBe(false);
+  });
+
+  it("passe le changement de mois et le nombre de jours est réglable", () => {
+    expect(isLiveDate("2027-01-01", new Date(2026, 11, 30))).toBe(true);
+    expect(isLiveDate("2026-12-13", now, 1)).toBe(false);
   });
 });

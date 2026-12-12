@@ -117,6 +117,20 @@ export class SncfApiClient {
     return pages;
   }
 
+  /**
+   * Toutes les lignes d'une requête en un seul appel, par l'export JSON de
+   * l'API : pas de pagination, pas de plafond de lignes. C'est le moyen de
+   * rapatrier une journée entière (une dizaine de milliers de lignes) en
+   * quelques secondes, là où l'API paginée demande une centaine d'appels.
+   */
+  async exportAll<T>(where: string, q: { select?: string } = {}): Promise<T[]> {
+    const p = new URLSearchParams({ where });
+    if (q.select) p.set("select", q.select);
+    const res = await this.fetchFn(`${this.base}/exports/json?${p.toString()}`);
+    if (!res.ok) throw new Error(`SNCF API ${res.status}`);
+    return (await res.json()) as T[];
+  }
+
   /** Dataset metadata (used for the last-refresh timestamp). */
   async datasetMeta(): Promise<DatasetMeta> {
     const res = await this.fetchFn(this.base);

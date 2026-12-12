@@ -20,12 +20,24 @@ export const KOFI_URL = "https://ko-fi.com/snownamida";
 export const KOFI_EMBED_URL = "https://ko-fi.com/snownamida/?hidefeed=true&widget=true&embed=true";
 
 /**
+ * Nombre de jours « en direct », aujourd'hui compris : aujourd'hui, demain et
+ * après-demain. Le jeu ouvert n'est exporté qu'une fois par jour et retarde sur
+ * la réalité ; sur ces jours-là, on confirme les trains auprès du MAX Planner.
+ */
+export const LIVE_DAYS = 3;
+
+/**
  * Relais vers le service « places libres » du MAX Planner officiel, seul endroit
  * qui publie le **nombre de places restantes** par train, là où le dataset ouvert ne
  * donne qu'un booléen.
  *
  * Ce service refuse les appels venus d'un autre site (protection anti-bot), il
- * faut donc le relayer soi-même : voir `ops/freeplaces-relay/`. Laissé vide,
- * l'application se comporte exactement comme avant et compte les trains.
+ * faut donc le relayer soi-même : voir `ops/freeplaces-relay/`.
+ *
+ * En production, la valeur `/freeplaces` vient de `.env.production` (nginx
+ * proxifie ce chemin vers le relais, sur le même domaine). En développement,
+ * elle est vide sauf `.env.local` : l'application se comporte alors exactement
+ * comme avant et compte les trains. Vide, il n'y a pas non plus de vérification
+ * en direct.
  */
 export const FREEPLACES_RELAY = import.meta.env.VITE_FREEPLACES_RELAY ?? "";

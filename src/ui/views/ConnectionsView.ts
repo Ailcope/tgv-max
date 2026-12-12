@@ -1,14 +1,17 @@
+import type { FreePlacesRepository } from "@/data/FreePlacesRepository";
 import type { StationRepository } from "@/data/StationRepository";
 import type { TgvmaxRepository } from "@/data/TgvmaxRepository";
 import { bookingUrl } from "@/domain/booking";
 import { planJourneys, transferWaits, type Journey } from "@/domain/connections";
 import { withinHours } from "@/domain/hours";
+import { planLiveJourneys, type Verifier } from "@/domain/liveJourneys";
 import { durationMinutes, formatDuration } from "@/domain/time";
-import { addDays, frDateLong, iso, parseISO, today } from "@/lib/dates";
+import { addDays, frDateLong, frDateTime, iso, isLiveDate, parseISO, today } from "@/lib/dates";
 import { Latest } from "@/lib/latest";
 import { prettyStation } from "@/lib/text";
 import { hourFields, hourFilter, hoursNote } from "../components/hours";
 import { rememberedSelect } from "../components/options";
+import { seatsChip } from "../components/tension";
 import { StationPair } from "../components/StationPair";
 import { DATASET_WINDOW, empty, errorState, hint, skeleton } from "../components/states";
 import {
@@ -20,6 +23,12 @@ import {
 } from "../components/trains";
 import { button, clear, el, field } from "../dom";
 import type { View } from "./View";
+
+/** D'où vient ce qui est affiché : de l'open data seul, ou vérifié en direct. */
+type Source =
+  | { kind: "open" }
+  | { kind: "live"; at: string; complete: boolean }
+  | { kind: "failed"; asOf: string | null };
 
 /**
  * « Correspondances » : journeys with connections when the direct trains are
@@ -45,10 +54,12 @@ export class ConnectionsView implements View {
   private readonly latest = new Latest();
   /** Les itinéraires calculés, gardés pour refiltrer sans tout recalculer. */
   private journeys: Journey[] = [];
+  private source: Source = { kind: "open" };
 
   constructor(
     private readonly repo: TgvmaxRepository,
     private readonly stations: StationRepository,
+    private readonly freePlaces?: FreePlacesRepository,
   ) {
     this.pair = new StationPair(stations, {
       fromPlaceholder: "ex. Paris",
@@ -147,21 +158,80 @@ export class ConnectionsView implements View {
     clear(this.summary);
     this.onStateChange?.();
     try {
-      const trains = await this.repo.allTrainsOn(date);
-      if (!isCurrent()) return; // une recherche plus récente est passée devant
-      this.journeys = planJourneys(trains, from, to, {
+      const opts = {
         maxLegs: Number(this.legsSelect.value),
         minTransferMinutes: Number(this.transferSelect.value),
-        hub: (s) => this.stations.hub(s),
-        transferMinutes: (a, b) => this.stations.transferMinutes(a, b),
-        serves: (e, s) => this.stations.serves(e, s),
-      });
+        hub: (s: string) => this.stations.hub(s),
+        transferMinutes: (a: string, b: string) => this.stations.transferMinutes(a, b),
+        serves: (e: string, s: string) => this.stations.serves(e, s),
+      };
+      const relay = this.freePlaces;
+      if (relay?.enabled && isLiveDate(date)) {
+        // Aujourd'hui et les deux jours suivants : le jeu ouvert retarde, on
+        // part de tous les trains et on confirme auprès du MAX Planner.
+        const trains = await this.repo.allTrainsAnyOn(date);
+        if (!isCurrent()) return;
+        const verify: Verifier = async (o, d) => (await relay.day(o, d, date))?.byTrain ?? null;
+        const live = await planLiveJourneys(
+          trains,
+          from,
+          to,
+          opts,
+          verify,
+          undefined,
+          (checked) => {
+            if (isCurrent()) this.progress(checked);
+          },
+        );
+        if (!isCurrent()) return;
+        this.journeys = live.journeys;
+        this.source = live.failed
+          ? { kind: "failed", asOf: await this.repo.lastUpdate() }
+          : { kind: "live", at: new Date().toISOString(), complete: live.complete };
+        if (!isCurrent()) return;
+      } else {
+        const trains = await this.repo.allTrainsOn(date);
+        if (!isCurrent()) return; // une recherche plus récente est passée devant
+        this.journeys = planJourneys(trains, from, to, opts);
+        this.source = { kind: "open" };
+      }
       this.loaded = true;
       this.render(from, to, date, this.journeys);
     } catch (e) {
       if (!isCurrent()) return;
       errorState(this.out, (e as Error).message);
     }
+  }
+
+  /** Résumé d'attente pendant la vérification auprès du MAX Planner. */
+  private progress(checked: number): void {
+    clear(this.summary).appendChild(
+      el("div", {
+        class: "sum-line",
+        text:
+          "Vérification en direct auprès de MAX Planner… " +
+          `${checked} couple${checked > 1 ? "s" : ""} vérifié${checked > 1 ? "s" : ""}`,
+      }),
+    );
+  }
+
+  /** Phrase qui dit d'où vient le résultat, vide pour l'open data seul. */
+  private sourceNote(): string {
+    const src = this.source;
+    if (src.kind === "live") {
+      const at = frDateTime(src.at);
+      return src.complete
+        ? ` · <span class="live-note">vérifié en direct, ${at}</span>`
+        : ` · <span class="live-note">vérification partielle, ${at}</span>`;
+    }
+    if (src.kind === "failed") {
+      return (
+        ` · <span class="live-note">relais indisponible, données SNCF` +
+        (src.asOf ? ` du ${frDateTime(src.asOf)}` : "") +
+        "</span>"
+      );
+    }
+    return "";
   }
 
   /** Redessine sans rechercher : la plage horaire a changé, pas le trajet. */
@@ -189,7 +259,8 @@ export class ConnectionsView implements View {
                 ? ` dont ${directs} direct${directs > 1 ? "s" : ""}`
                 : " (aucun direct avec place MAX)")
             : `<span class="ko">aucun itinéraire</span> avec place MAX, même avec correspondances`) +
-          hoursNote(hidden),
+          hoursNote(hidden) +
+          this.sourceNote(),
       }),
     );
     clear(this.out);
@@ -246,6 +317,7 @@ export class ConnectionsView implements View {
           axisBadge(t.axis),
           nextDayChip(t),
           el("span", { class: "t-no", text: `n°${t.trainNo}` }),
+          seatsChip(t.seats),
           legReserveLink(t, this.dateInput.value),
         ]),
       );

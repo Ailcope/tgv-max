@@ -3,11 +3,13 @@ import type { TgvmaxRepository } from "@/data/TgvmaxRepository";
 import type { StationRepository } from "@/data/StationRepository";
 import { bookingUrl } from "@/domain/booking";
 import { heatLevel } from "@/domain/availability";
+import { confirmDay } from "@/domain/liveJourneys";
 import { trainWithinHours } from "@/domain/hours";
 import type { DailyCounts, DaySeats, SeatsByDate, Train } from "@/domain/models";
 import { fastestTrain, sortTrains, type TrainSort } from "@/domain/sorting";
 import { isAlarming, tensionMessage, tensionOf } from "@/domain/tension";
 import { addDays, frDate, frDateLong, iso, MONTHS, parseISO, today } from "@/lib/dates";
+import { LIVE_DAYS } from "@/config";
 import { Latest } from "@/lib/latest";
 import { isPinned, pinnedTrips, togglePinnedTrip, tripKey } from "@/lib/pinned";
 import { prettyStation } from "@/lib/text";
@@ -43,6 +45,12 @@ export class CalendarView implements View {
   private readonly detail = el("div", { class: "detail" });
   /** Places restantes du dernier affichage, vide quand le relais est absent. */
   private seats: SeatsByDate = {};
+  /**
+   * Trains confirmés en direct, par date : seulement les jours « en direct » où
+   * au moins un couple de gares a pu être vérifié. Une date présente ici prend
+   * le pas sur le compte de l'open data.
+   */
+  private live: Record<string, Train[]> = {};
   /** Deux recherches peuvent se croiser : seule la dernière écrit à l'écran. */
   private readonly latest = new Latest();
   private readonly daySortSelect: HTMLSelectElement;
@@ -51,6 +59,8 @@ export class CalendarView implements View {
   /** Les trains du jour ouvert, gardés pour refiltrer et réordonner sans requête. */
   private dayTrains: Train[] = [];
   private dayDate = "";
+  /** Le jour ouvert est-il vérifié en direct ? */
+  private dayLive = false;
   private readonly dayList = el("div", { class: "train-list" });
   private readonly daySub = el("span", { class: "detail-sub" });
   private readonly pins = el("div", { class: "chips pins" });
@@ -149,6 +159,7 @@ export class CalendarView implements View {
     skeleton(this.grid, "calendar");
     clear(this.summary);
     this.seats = {};
+    this.live = {};
     this.onStateChange?.();
     try {
       const counts = await this.repo.dailyCounts(from, to);
@@ -157,20 +168,23 @@ export class CalendarView implements View {
       // arrivent après, en second passage. Le calendrier n'attend pas après un
       // service tiers qui peut être lent, ou absent.
       this.renderCalendar(from, to, counts);
+      // Le direct est lancé avant les places : il décide de la couleur des
+      // trois prochains jours, c'est ce qu'on veut voir en premier.
+      const livePromise = this.loadLive(from, to);
       const seats = await this.loadSeats(from, to, counts);
-      if (seats && this.stillShowing(from, to)) {
+      if (seats && isCurrent()) {
         this.seats = seats;
+        this.renderCalendar(from, to, counts);
+      }
+      const live = await livePromise;
+      if (live && isCurrent()) {
+        this.live = live;
         this.renderCalendar(from, to, counts);
       }
     } catch (e) {
       if (!isCurrent()) return;
       errorState(this.grid, `Impossible de récupérer les données (${(e as Error).message}).`);
     }
-  }
-
-  /** Vrai si l'utilisateur n'a pas changé d'O/D pendant le chargement des places. */
-  private stillShowing(from: string, to: string): boolean {
-    return this.pair.fromValue === from && this.pair.toValue === to;
   }
 
   /**
@@ -190,7 +204,46 @@ export class CalendarView implements View {
     return this.freePlaces.range(pair[0], pair[1], dates);
   }
 
-  private renderCalendar(from: string, to: string, counts: DailyCounts): void {
+  /**
+   * Les trains des jours « en direct », confirmés auprès du MAX Planner. Le jeu
+   * ouvert retarde : un jour qu'il dit vide peut avoir des places, et l'inverse.
+   * Une date n'est rendue que si au moins un couple de gares a été vérifié ;
+   * sinon on garde ce que l'open data en disait.
+   */
+  private async loadLive(from: string, to: string): Promise<Record<string, Train[]> | null> {
+    const relay = this.freePlaces;
+    if (!relay?.enabled) return null;
+    const dates = Array.from({ length: LIVE_DAYS }, (_, i) => iso(addDays(today(), i)));
+    const out: Record<string, Train[]> = {};
+    await Promise.all(
+      dates.map(async (date) => {
+        try {
+          const trains = await this.repo.trainsAny(from, to, date);
+          const day = await confirmDay(
+            trains,
+            async (o, d) => (await relay.day(o, d, date))?.byTrain ?? null,
+          );
+          if (day.verified > 0) out[date] = day.trains;
+        } catch {
+          // Ce jour garde le compte de l'open data.
+        }
+      }),
+    );
+    return Object.keys(out).length ? out : null;
+  }
+
+  /** Comptes de l'open data, remplacés par le direct sur les jours vérifiés. */
+  private withLive(counts: DailyCounts): DailyCounts {
+    const merged: DailyCounts = { ...counts };
+    for (const [date, trains] of Object.entries(this.live)) {
+      if (trains.length) merged[date] = trains.length;
+      else delete merged[date];
+    }
+    return merged;
+  }
+
+  private renderCalendar(from: string, to: string, openCounts: DailyCounts): void {
+    const counts = this.withLive(openCounts);
     const start = today();
     const keys = Object.keys(counts);
     let end = addDays(start, 30);
@@ -236,15 +289,16 @@ export class CalendarView implements View {
         "div",
         {
           class:
-            `cell lvl${level}${inWindow ? "" : " out"}${n ? " has" : ""}` +
+            `cell lvl${level}${inWindow ? "" : " out"}${n ? " has" : ""}${ds in this.live ? " cell-live" : ""}` +
             (isAlarming(tension) ? ` cell-${tension}` : ""),
-          title: inWindow ? cellTitle(ds, n, day) : "",
+          title: inWindow ? cellTitle(ds, n, day, ds in this.live) : "",
         },
         [
           d.getDate() === 1 ? el("span", { class: "cell-mon", text: MONTHS[d.getMonth()] }) : null,
           el("span", { class: "cell-num", text: String(d.getDate()) }),
           n ? el("span", { class: "cell-n", text: String(n) }) : null,
           day ? el("span", { class: "cell-seats", text: `${day.seats} pl.` }) : null,
+          ds in this.live ? el("span", { class: "cell-direct", text: "en direct" }) : null,
         ],
       );
       if (inWindow && n)
@@ -265,9 +319,13 @@ export class CalendarView implements View {
     cell.classList.add("selected");
     loading(this.detail, `Trajets du ${frDate(date)}…`);
     try {
-      const raw = await this.repo.trains(from, to, date);
+      // Un jour vérifié en direct montre ses trains confirmés, déjà munis de
+      // leurs places ; les autres viennent de l'open data.
+      const confirmed = this.live[date];
       const day = this.seats[date] ?? null;
-      this.dayTrains = FreePlacesRepository.attach(raw, day);
+      this.dayTrains =
+        confirmed ?? FreePlacesRepository.attach(await this.repo.trains(from, to, date), day);
+      this.dayLive = Boolean(confirmed);
       this.dayDate = date;
       clear(this.detail);
       this.detail.appendChild(
@@ -318,6 +376,7 @@ export class CalendarView implements View {
     const short = inHours.length - kept.length;
     this.daySub.textContent =
       `${kept.length} trajet(s) avec place MAX` +
+      (this.dayLive ? " · en direct" : "") +
       hoursNote(this.dayTrains.length - inHours.length) +
       (short ? ` · ${short} sous ${min} place${min > 1 ? "s" : ""}` : "");
     const fastest = kept.length > 1 ? fastestTrain(kept) : null;
@@ -376,8 +435,8 @@ export class CalendarView implements View {
 }
 
 /** Infobulle d'une case : date, trains, et places restantes quand on les a. */
-function cellTitle(date: string, trains: number, day?: DaySeats): string {
-  const head = frDateLong(date);
+function cellTitle(date: string, trains: number, day?: DaySeats, live = false): string {
+  const head = frDateLong(date) + (live ? " · vérifié en direct" : "");
   if (!trains) return `${head} · aucune place`;
   const base = `${head} · ${trains} trajet(s) MAX`;
   if (!day) return base;

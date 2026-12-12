@@ -73,6 +73,8 @@ interface StationDateRow {
 export class TgvmaxRepository {
   /** Per-date cache of the full day dump, used by the journey planner. */
   private readonly dayCache = new Map<string, Promise<Train[]>>();
+  /** Idem pour les journées complètes, trains sans place MAX compris. */
+  private readonly anyDayCache = new Map<string, Promise<Train[]>>();
   /** Per-O/D cache of the dominant station-code pair (see {@link codePair}). */
   private readonly codeCache = new Map<string, Promise<[string, string] | null>>();
 
@@ -97,6 +99,26 @@ export class TgvmaxRepository {
         .then((rows) => rows.map(toTrain));
       this.dayCache.set(date, cached);
       cached.catch(() => this.dayCache.delete(date)); // ne pas mettre en cache un échec
+    }
+    return cached;
+  }
+
+  /**
+   * Tous les trains d'une date, **avec ou sans** place MAX d'après le jeu ouvert
+   * (mémoïsé). Le jeu retarde sur la réalité : un train marqué « complet » peut
+   * avoir des places, et seule la vérification en direct le dira. Il faut donc
+   * garder tous les trains, pas seulement ceux que le jeu dit ouverts.
+   *
+   * Une journée tient en un appel d'export (une dizaine de milliers de lignes).
+   */
+  allTrainsAnyOn(date: string): Promise<Train[]> {
+    let cached = this.anyDayCache.get(date);
+    if (!cached) {
+      cached = this.api
+        .exportAll<RawTgvmaxRecord>(filters.onDate(date), { select: TRAIN_FIELDS })
+        .then((rows) => rows.map(toTrain));
+      this.anyDayCache.set(date, cached);
+      cached.catch(() => this.anyDayCache.delete(date)); // ne pas mettre en cache un échec
     }
     return cached;
   }
@@ -155,6 +177,20 @@ export class TgvmaxRepository {
   /** All MAX trains for one O/D on a given date. */
   async trains(from: string, to: string, date: string): Promise<Train[]> {
     const where = and(filters.from(from), filters.to(to), filters.onDate(date), filters.maxSeat());
+    const rows = await this.api.all<RawTgvmaxRecord>(where, {
+      select: TRAIN_FIELDS,
+      orderBy: "heure_depart",
+    });
+    return rows.map(toTrain);
+  }
+
+  /**
+   * Tous les trains d'un O/D un jour donné, **sans** filtrer sur la place MAX :
+   * ceux que le jeu ouvert dit complets sont gardés (`hasMaxSeat: false`), pour
+   * que la vérification en direct puisse les confirmer.
+   */
+  async trainsAny(from: string, to: string, date: string): Promise<Train[]> {
+    const where = and(filters.from(from), filters.to(to), filters.onDate(date));
     const rows = await this.api.all<RawTgvmaxRecord>(where, {
       select: TRAIN_FIELDS,
       orderBy: "heure_depart",

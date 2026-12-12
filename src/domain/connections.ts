@@ -89,24 +89,18 @@ export function planJourneys(
     list.sort((a, b) => hhmmToMinutes(a.departure) - hhmmToMinutes(b.departure));
   }
 
-  // Pareto frontier per station: bestArrival[station][legCount] = earliest arrival seen.
-  const best = new Map<string, number[]>();
-  const dominated = (station: string, legCount: number, arrivalAbs: number): boolean => {
-    const arr = best.get(station);
-    if (arr) {
-      for (let l = 1; l <= legCount; l += 1) {
-        if (arr[l] !== undefined && arr[l] <= arrivalAbs) return true;
-      }
-    }
-    return false;
-  };
-  const record = (station: string, legCount: number, arrivalAbs: number): void => {
-    let arr = best.get(station);
-    if (!arr) {
-      arr = [];
-      best.set(station, arr);
-    }
-    if (arr[legCount] === undefined || arrivalAbs < arr[legCount]) arr[legCount] = arrivalAbs;
+  // Frontière de Pareto par gare : un passage n'est écarté que si un autre est
+  // parti au plus tôt pareil, arrivé au plus tard pareil, avec au plus autant de
+  // trains. Ne comparer que l'arrivée jetait les départs tardifs : partir à 9 h
+  // pour attraper le même train qu'en partant à 6 h était élagué, et seuls les
+  // trajets du petit matin, avec leurs heures d'attente, restaient visibles.
+  const best = new Map<string, Array<{ legs: number; dep: number; arr: number }>>();
+  const dominated = (station: string, legCount: number, dep: number, arr: number): boolean =>
+    (best.get(station) ?? []).some((b) => b.legs <= legCount && b.dep >= dep && b.arr <= arr);
+  const record = (station: string, legCount: number, dep: number, arr: number): void => {
+    const list = best.get(station);
+    if (list) list.push({ legs: legCount, dep, arr });
+    else best.set(station, [{ legs: legCount, dep, arr }]);
   };
 
   const journeys: Journey[] = [];
@@ -136,8 +130,9 @@ export function planJourneys(
       continue;
     }
     if (node.legs.length >= maxLegs) continue;
-    if (dominated(here, node.legs.length, node.arrivalAbs)) continue;
-    record(here, node.legs.length, node.arrivalAbs);
+    const startAbs = hhmmToMinutes(node.legs[0].departure);
+    if (dominated(here, node.legs.length, startAbs, node.arrivalAbs)) continue;
+    record(here, node.legs.length, startAbs, node.arrivalAbs);
     if (node.arrivalAbs >= 24 * 60) continue; // arrived next day: no same-date train follows
 
     const earliestNext = node.arrivalAbs + minTransfer;
@@ -162,7 +157,28 @@ export function planJourneys(
       a.transfers - b.transfers ||
       a.totalMinutes - b.totalMinutes,
   );
-  return dedupe(journeys).slice(0, maxResults);
+  return paretoFront(dedupe(journeys)).slice(0, maxResults);
+}
+
+/**
+ * Retire les itinéraires qu'un autre bat sur tout : parti au plus tôt pareil,
+ * arrivé au plus tard pareil, avec au plus autant de correspondances. À égalité
+ * parfaite (un même train sous deux numéros, ou deux trajets aux mêmes horaires),
+ * le premier dans l'ordre de tri est gardé. L'ordre d'entrée est conservé.
+ */
+function paretoFront(journeys: Journey[]): Journey[] {
+  const dep = (j: Journey): number => hhmmToMinutes(j.departure);
+  const beats = (k: Journey, j: Journey): boolean =>
+    dep(k) >= dep(j) && arrivalAbsOf(k) <= arrivalAbsOf(j) && k.transfers <= j.transfers;
+  return journeys.filter((j, i) =>
+    journeys.every((k, n) => {
+      if (n === i || !beats(k, j)) return true;
+      const tie =
+        dep(k) === dep(j) && arrivalAbsOf(k) === arrivalAbsOf(j) && k.transfers === j.transfers;
+      // À égalité, seul celui qui vient avant l'emporte.
+      return tie && n > i;
+    }),
+  );
 }
 
 function toJourney(node: Node): Journey {

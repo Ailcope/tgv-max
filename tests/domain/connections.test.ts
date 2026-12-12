@@ -243,3 +243,60 @@ describe("planJourneys : extrémités précises", () => {
     expect(ends).toEqual(["B"]);
   });
 });
+
+describe("planJourneys : départs tardifs et doublons", () => {
+  it("garde le départ le plus tardif qui attrape la même correspondance", () => {
+    // Partir à 09:00 attrape le même 11:00 que partir à 06:00 : l'attente de
+    // quatre heures n'a aucun intérêt, c'est le départ de 09:00 qu'on veut voir.
+    const res = planJourneys(
+      [
+        train("A", "X", "06:00", "07:00"),
+        train("A", "X", "09:00", "09:50"),
+        train("X", "B", "11:00", "12:00"),
+      ],
+      "A",
+      "B",
+    );
+    expect(res.map((j) => j.departure)).toEqual(["09:00"]);
+  });
+
+  it("ne montre qu'une fois un trajet aux mêmes horaires", () => {
+    // Un même train circule parfois sous deux numéros (5440 et 5482).
+    const res = planJourneys(
+      [
+        train("A", "X", "08:00", "09:00"),
+        train("X", "B", "10:00", "11:00"),
+        train("X", "B", "10:00", "11:00"),
+      ],
+      "A",
+      "B",
+    );
+    expect(res).toHaveLength(1);
+  });
+
+  it("garde deux trajets dont aucun n'est meilleur sur tout", () => {
+    const res = planJourneys(
+      [
+        train("A", "B", "08:00", "12:00"),
+        train("A", "X", "09:00", "10:00"),
+        train("X", "B", "10:30", "11:30"),
+      ],
+      "A",
+      "B",
+    );
+    expect(res.map((j) => `${j.departure}/${j.transfers}`)).toEqual(["09:00/1", "08:00/0"]);
+  });
+
+  it("propose les trajets de toute la journée, pas seulement les plus matinaux", () => {
+    const trains = [
+      train("A", "X", "06:00", "07:00"),
+      train("X", "B", "07:30", "08:30"),
+      train("A", "X", "06:00", "07:00"),
+      train("X", "B", "07:40", "08:40"),
+      train("A", "X", "17:00", "18:00"),
+      train("X", "B", "18:30", "19:30"),
+    ];
+    const res = planJourneys(trains, "A", "B", { maxResults: 2 });
+    expect(res.map((j) => j.departure)).toEqual(["06:00", "17:00"]);
+  });
+});

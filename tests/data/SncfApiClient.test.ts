@@ -134,3 +134,30 @@ describe("SncfApiClient error handling", () => {
     await expect(client.records("x=1")).rejects.toThrow("SNCF API 500");
   });
 });
+
+describe("SncfApiClient.exportAll", () => {
+  it("vise /exports/json, sans pagination, avec where et select", async () => {
+    const calls: string[] = [];
+    const client = new SncfApiClient(async (input) => {
+      calls.push(String(input));
+      return ok([{ a: 1 }, { a: 2 }]);
+    }, BASE);
+    const rows = await client.exportAll<{ a: number }>("x=1", { select: "a" });
+    expect(rows).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]);
+    expect(url.pathname.endsWith("/exports/json")).toBe(true);
+    expect(url.searchParams.get("where")).toBe("x=1");
+    expect(url.searchParams.get("select")).toBe("a");
+    expect(url.searchParams.has("limit")).toBe(false);
+    expect(url.searchParams.has("offset")).toBe(false);
+  });
+
+  it("lève une erreur avec le statut HTTP", async () => {
+    const client = new SncfApiClient(
+      async () => ({ ok: false, status: 503 }) as unknown as Response,
+      BASE,
+    );
+    await expect(client.exportAll("x=1")).rejects.toThrow("503");
+  });
+});

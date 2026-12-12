@@ -1,3 +1,5 @@
+import { LIVE_DAYS } from "@/config";
+
 /**
  * Date helpers working with local `Date` objects and ISO `"YYYY-MM-DD"` strings.
  * All pure; no timezone surprises (local midnight is used consistently).
@@ -79,6 +81,16 @@ export function frDateTime(isoInstant: string): string {
   } catch {
     return isoInstant.slice(0, 10);
   }
+}
+
+/**
+ * `date` est-elle assez proche pour être vérifiée en direct ? Vrai pour
+ * aujourd'hui et les `days - 1` jours suivants (fuseau local, comme le reste).
+ */
+export function isLiveDate(date: string, now: Date = today(), days: number = LIVE_DAYS): boolean {
+  const from = iso(now);
+  const to = iso(addDays(now, days - 1));
+  return date >= from && date <= to;
 }
 
 export function isWeekend(s: string): boolean {
