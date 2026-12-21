@@ -12,6 +12,38 @@ const CONCURRENCY = 4;
  *  pour la durée de la session : mieux vaut perdre l'info que marteler. */
 const MAX_CONSECUTIVE_FAILURES = 3;
 
+/** 429 (trop de requêtes) et 503 (relais saturé) : le relais demande d'attendre,
+ *  il n'est pas en panne. On patiente puis on réessaie, sans compter d'échec. */
+const RATE_LIMIT_STATUSES = new Set([429, 503]);
+
+/** Réessais d'une même journée avant d'y renoncer (sans couper le relais). */
+const MAX_RETRIES = 3;
+
+/** Attente sans `Retry-After` (doublée à chaque réessai) et plafond d'attente. */
+const DEFAULT_WAIT_MS = 2000;
+const MAX_WAIT_MS = 15000;
+
+/**
+ * Attente demandée par un en-tête `Retry-After` (secondes ou date HTTP), en
+ * millisecondes, bornée à {@link MAX_WAIT_MS}. `null` si absent ou illisible.
+ */
+export function parseRetryAfter(value: string | null | undefined, now = Date.now()): number | null {
+  if (!value) return null;
+  const v = value.trim();
+  let ms: number;
+  if (/^\d+$/.test(v)) ms = Number(v) * 1000;
+  else {
+    const at = Date.parse(v);
+    if (Number.isNaN(at)) return null;
+    ms = at - now;
+  }
+  return Math.min(Math.max(ms, 0), MAX_WAIT_MS);
+}
+
+const RATE_LIMITED = Symbol("rate-limited");
+
+type SleepFn = (ms: number) => Promise<void>;
+
 /**
  * Accès au nombre de places MAX restantes, via un relais vers le service du
  * MAX Planner officiel (voir `ops/freeplaces-relay/`).
@@ -25,10 +57,13 @@ export class FreePlacesRepository {
   private readonly cache = new Map<string, Promise<DaySeats | null>>();
   private failures = 0;
   private broken = false;
+  /** Instant avant lequel on ne sollicite plus le relais (partagé par toutes les requêtes). */
+  private pausedUntil = 0;
 
   constructor(
     private readonly base: string = FREEPLACES_RELAY,
     private readonly fetchFn: FetchFn = (input, init) => fetch(input, init),
+    private readonly sleepFn: SleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   ) {}
 
   /** `false` quand aucun relais n'est configuré, ou qu'il a lâché. */
@@ -53,7 +88,12 @@ export class FreePlacesRepository {
     const key = `${originCode}|${destinationCode}|${date}`;
     let hit = this.cache.get(key);
     if (!hit) {
-      hit = this.fetchDay(originCode, destinationCode, date);
+      hit = this.fetchDay(originCode, destinationCode, date).then((r) => {
+        if (r !== RATE_LIMITED) return r;
+        // Relais saturé : journée absente cette fois, mais pas mémorisée comme perdue.
+        this.cache.delete(key);
+        return null;
+      });
       this.cache.set(key, hit);
     }
     return hit;
@@ -63,13 +103,25 @@ export class FreePlacesRepository {
     originCode: string,
     destinationCode: string,
     date: string,
-  ): Promise<DaySeats | null> {
+  ): Promise<DaySeats | null | typeof RATE_LIMITED> {
     try {
-      const res = await this.fetchFn(this.buildUrl(originCode, destinationCode, date));
-      if (!res.ok) throw new Error(`relais places libres ${res.status}`);
-      const body = (await res.json()) as FreePlacesResponse;
-      this.failures = 0;
-      return summarizeDay(date, body.proposals ?? [], body.ratio ?? 0);
+      for (let attempt = 0; ; attempt += 1) {
+        const pause = this.pausedUntil - Date.now();
+        if (pause > 0) await this.sleepFn(pause);
+        const res = await this.fetchFn(this.buildUrl(originCode, destinationCode, date));
+        if (RATE_LIMIT_STATUSES.has(res.status)) {
+          if (attempt >= MAX_RETRIES) return RATE_LIMITED;
+          const wait =
+            parseRetryAfter(res.headers?.get?.("Retry-After")) ??
+            Math.min(DEFAULT_WAIT_MS * 2 ** attempt, MAX_WAIT_MS);
+          this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait);
+          continue;
+        }
+        if (!res.ok) throw new Error(`relais places libres ${res.status}`);
+        const body = (await res.json()) as FreePlacesResponse;
+        this.failures = 0;
+        return summarizeDay(date, body.proposals ?? [], body.ratio ?? 0);
+      }
     } catch {
       this.failures += 1;
       if (this.failures >= MAX_CONSECUTIVE_FAILURES) this.broken = true;

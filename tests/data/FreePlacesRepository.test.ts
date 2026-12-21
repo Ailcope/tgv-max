@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
-import { FreePlacesRepository } from "@/data/FreePlacesRepository";
+import { FreePlacesRepository, parseRetryAfter } from "@/data/FreePlacesRepository";
 import type { Train } from "@/domain/models";
 
 const BASE = "https://relais.exemple.fr";
 
-function jsonResponse(body: unknown, ok = true, status = 200): Response {
-  return { ok, status, json: async () => body } as Response;
+function jsonResponse(
+  body: unknown,
+  ok = true,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return {
+    ok,
+    status,
+    json: async () => body,
+    headers: new Headers(headers),
+  } as Response;
 }
+
+const GOOD = { proposals: [{ num: "1", count: 9 }], ratio: 0.5 };
 
 function train(trainNo: string): Train {
   return {
@@ -109,5 +121,79 @@ describe("FreePlacesRepository", () => {
   it("attach rend la liste telle quelle quand la journée est inconnue", () => {
     const list = [train("6641")];
     expect(FreePlacesRepository.attach(list, null)).toBe(list);
+  });
+
+  describe("relais saturé (429 ou 503)", () => {
+    const noSleep = () => vi.fn(async () => {});
+
+    it("attend le Retry-After puis réessaie, sans couper le relais", async () => {
+      let n = 0;
+      const fetchFn = vi.fn(async () =>
+        n++ === 0 ? jsonResponse({}, false, 429, { "Retry-After": "3" }) : jsonResponse(GOOD),
+      );
+      const sleep = noSleep();
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, sleep);
+      const day = await repo.day("FRPLY", "FRLPD", "2026-09-07");
+      expect(day).toMatchObject({ seats: 9 });
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(sleep).toHaveBeenCalledTimes(1);
+      const waited = sleep.mock.calls[0] as unknown as [number];
+      expect(waited[0]).toBeGreaterThan(2000);
+      expect(waited[0]).toBeLessThanOrEqual(3000);
+      expect(repo.enabled).toBe(true);
+    });
+
+    it("traite un 503 sans Retry-After comme une attente, avec un délai par défaut", async () => {
+      let n = 0;
+      const fetchFn = vi.fn(async () =>
+        n++ === 0 ? jsonResponse({}, false, 503) : jsonResponse(GOOD),
+      );
+      const sleep = noSleep();
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, sleep);
+      expect(await repo.day("FRPLY", "FRLPD", "2026-09-07")).not.toBeNull();
+      expect(sleep).toHaveBeenCalledTimes(1);
+    });
+
+    it("ne coupe pas le relais même si toutes les journées sont limitées", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({}, false, 429, { "Retry-After": "1" }));
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
+      for (const d of ["2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10"]) {
+        expect(await repo.day("FRPLY", "FRLPD", d)).toBeNull();
+      }
+      expect(repo.enabled).toBe(true);
+    });
+
+    it("ne mémorise pas la journée abandonnée : une demande ultérieure retente", async () => {
+      let limited = true;
+      const fetchFn = vi.fn(async () =>
+        limited ? jsonResponse({}, false, 429) : jsonResponse(GOOD),
+      );
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
+      expect(await repo.day("FRPLY", "FRLPD", "2026-09-07")).toBeNull();
+      limited = false;
+      expect(await repo.day("FRPLY", "FRLPD", "2026-09-07")).toMatchObject({ seats: 9 });
+    });
+
+    it("un vrai 502 compte toujours comme une panne", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({}, false, 502));
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
+      for (const d of ["2026-09-07", "2026-09-08", "2026-09-09"]) {
+        await repo.day("FRPLY", "FRLPD", d);
+      }
+      expect(repo.enabled).toBe(false);
+    });
+  });
+
+  describe("parseRetryAfter", () => {
+    it("lit des secondes, une date HTTP, borne l'attente et ignore le reste", () => {
+      expect(parseRetryAfter("4")).toBe(4000);
+      expect(parseRetryAfter("9999")).toBe(15000);
+      const now = Date.parse("2026-12-21T10:00:00Z");
+      expect(parseRetryAfter("Mon, 21 Dec 2026 10:00:05 GMT", now)).toBe(5000);
+      expect(parseRetryAfter("Mon, 21 Dec 2026 09:00:00 GMT", now)).toBe(0);
+      expect(parseRetryAfter("bientôt")).toBeNull();
+      expect(parseRetryAfter(null)).toBeNull();
+      expect(parseRetryAfter("")).toBeNull();
+    });
   });
 });
