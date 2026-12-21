@@ -4,13 +4,26 @@ name: tgvmax-relay
 services:
   fp-relay:
     # Même version que la dépendance playwright de package.json : l'image porte
-    # le Firefox (firefox-1495) que cette version sait lancer.
-    image: mcr.microsoft.com/playwright:v1.66.1-noble
+    # le Firefox (firefox-1495) que cette version sait lancer. Le digest est
+    # celui de l'index multi-arch (amd64 + arm64) du tag, relevé le 21/12/2026 :
+    # il fige le contenu, le tag ne sert qu'à lire. Pour le recalculer :
+    #   curl -sI -H 'Accept: application/vnd.oci.image.index.v1+json' \
+    #     https://mcr.microsoft.com/v2/playwright/manifests/v1.66.1-noble
+    image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
     container_name: fp-relay
     restart: unless-stopped
     # Réseau de l'hôte : l'écoute se fait sur l'IP LAN du CT, le pare-feu PVE
     # (211.fw) n'ouvre 8099 qu'au CT 206.
     network_mode: host
+    # L'image crée `pwuser` (adduser) et rend /ms-playwright (dont firefox-*)
+    # lisible et inscriptible par tous (chmod 777) : le retrait du verrou
+    # orphelin ci-dessous reste possible. Le dossier monté ./ doit être lisible
+    # par « autres » (clone git par défaut : 755/644).
+    user: pwuser
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     working_dir: /app
     environment:
       HOST: 192.168.1.211
