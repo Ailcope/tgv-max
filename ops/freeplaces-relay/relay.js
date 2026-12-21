@@ -22,6 +22,7 @@
 
 import http from "node:http";
 import { firefox } from "playwright";
+import { ENDPOINT, createHandler, createService } from "./lib.js";
 
 const PORT = Number(process.env.PORT ?? 8099);
 const HOST = process.env.HOST ?? "127.0.0.1";
@@ -31,15 +32,8 @@ const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN ?? "*";
 const TTL_MS = Number(process.env.TTL_MINUTES ?? 20) * 60_000;
 
 const PLANNER = "https://www.maxjeune-tgvinoui.sncf/sncf-connect/max-planner";
-const ENDPOINT = "/api/public/refdata/search-freeplaces-proposals";
-/** Le service ne connaît que des codes gares à cinq lettres, `FRPLY`. */
-const CODE = /^[A-Z]{5}$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-const cache = new Map();
 let page = null;
-/** Les appels passent l'un après l'autre : une seule page, un seul contexte. */
-let queue = Promise.resolve();
 
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
@@ -98,72 +92,14 @@ async function fetchProposals(origin, destination, date) {
   return result.body;
 }
 
-/** Le même appel, mais mis en cache et sérialisé. */
-function proposals(origin, destination, date) {
-  const key = `${origin}|${destination}|${date}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve(hit.body);
-
-  const run = queue.then(async () => {
-    // Le cache a pu se remplir pendant l'attente dans la file.
-    const again = cache.get(key);
-    if (again && Date.now() - again.at < TTL_MS) return again.body;
-    const body = await fetchProposals(origin, destination, date);
-    cache.set(key, { at: Date.now(), body });
-    return body;
-  });
-  // La file ne doit pas s'arrêter sur un échec.
-  queue = run.catch(() => {});
-  return run;
-}
-
-function send(res, status, body, origin) {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": origin,
-    "Cache-Control": `public, max-age=${Math.floor(TTL_MS / 1000)}`,
-  });
-  res.end(payload);
-}
-
-const server = http.createServer((req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
-  const allow = ALLOW_ORIGIN === "*" ? "*" : ALLOW_ORIGIN;
-
-  if (req.method === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": allow,
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Max-Age": "86400",
-    });
-    return res.end();
-  }
-  if (url.pathname === "/health")
-    return send(res, 200, { healthy: true, cached: cache.size }, allow);
-  if (url.pathname !== ENDPOINT && url.pathname !== "/search-freeplaces-proposals") {
-    return send(res, 404, { error: "not found" }, allow);
-  }
-
-  const origin = (url.searchParams.get("origin") ?? "").toUpperCase();
-  const destination = (url.searchParams.get("destination") ?? "").toUpperCase();
-  const date = (url.searchParams.get("departureDateTime") ?? "").slice(0, 10);
-  if (!CODE.test(origin) || !CODE.test(destination) || !DATE.test(date)) {
-    return send(
-      res,
-      400,
-      { error: "origin, destination (codes gares) et departureDateTime requis" },
-      allow,
-    );
-  }
-
-  proposals(origin, destination, date)
-    .then((body) => send(res, 200, body, allow))
-    .catch((err) => {
-      log("échec", origin, destination, date, String(err.message));
-      send(res, 502, { error: String(err.message) }, allow);
-    });
-});
+/**
+ * Cache borné, file sérialisée (une seule page, un seul contexte) et plafond de
+ * requêtes en attente : voir lib.js.
+ */
+const service = createService({ fetchProposals, ttlMs: TTL_MS });
+const server = http.createServer(
+  createHandler({ service, allowOrigin: ALLOW_ORIGIN, ttlMs: TTL_MS, log }),
+);
 
 server.listen(PORT, HOST, () => log(`relais places libres sur http://${HOST}:${PORT}`));
 
@@ -176,5 +112,20 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
       ?.close()
       .catch(() => {});
     process.exit(0);
+  });
+}
+
+// Une vraie panne ne doit pas être avalée : on la journalise avec sa pile puis
+// on sort en erreur, Docker (`restart: unless-stopped`) relance un état propre.
+// Les erreurs de requête, elles, sont attrapées dans le gestionnaire HTTP.
+for (const evt of ["uncaughtException", "unhandledRejection"]) {
+  process.on(evt, (err) => {
+    log(evt, String(err?.stack ?? err));
+    page
+      ?.context()
+      .browser()
+      ?.close()
+      .catch(() => {});
+    process.exit(1);
   });
 }

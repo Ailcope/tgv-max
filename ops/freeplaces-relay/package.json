@@ -5,7 +5,8 @@
   "description": "Relais vers le service « places libres » du MAX Planner officiel.",
   "type": "module",
   "scripts": {
-    "start": "node relay.js"
+    "start": "node relay.js",
+    "test": "node --test test/"
   },
   "dependencies": {
     "playwright": "1.66.1"

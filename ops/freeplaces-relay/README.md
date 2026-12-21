@@ -34,6 +34,32 @@ statique, d'où ce relais qui tient la session pour vous.
 
 Si la session tombe (403), la page est jetée et rouverte à la requête suivante.
 
+## Limites et codes de réponse
+
+Le relais est joignable depuis le LAN (et, via le nginx du site, depuis
+Internet) : il se défend lui-même, en plus de la limite de débit de nginx.
+
+| Limite                      | Valeur                                                                 |
+| --------------------------- | ---------------------------------------------------------------------- |
+| Requêtes en attente         | 20 au plus (celles qui attendent un appel amont ; cache et doublons ne comptent pas) |
+| Cache                       | 500 entrées au plus (la plus ancienne sort), 20 minutes de durée de vie |
+| Dates acceptées             | de J à J+31, fuseau Europe/Paris                                       |
+| Codes gares                 | cinq lettres majuscules ou minuscules (`FRPLY`)                        |
+
+| Code | Sens                                                                                   |
+| ---- | -------------------------------------------------------------------------------------- |
+| 200  | Réponse du service amont, telle quelle (`Cache-Control: public, max-age=1200`)          |
+| 400  | Code gare, date ou requête invalide, date hors de J à J+31 (`Cache-Control: no-store`)  |
+| 404  | Chemin inconnu                                                                          |
+| 502  | Le service amont a échoué (403, session tombée…)                                        |
+| 503  | Plus de 20 requêtes en attente ; en-tête `Retry-After: 10`                              |
+
+`/health` rend `{"healthy":true,"cached":N,"pending":N}`. L'URL de la requête
+est lue sans tenir compte de l'en-tête `Host`. Une exception non prévue est
+journalisée avec sa pile et arrête le processus (Docker le relance).
+
+Tests, sans Firefox ni réseau : `npm test` (`node --test`, aucune dépendance).
+
 ## Mise en route
 
 ```sh
@@ -57,7 +83,8 @@ domaine du site en production), `TTL_MINUTES`.
 1. Où : CT 211 (`browser`, 192.168.1.211). Clone HTTPS du dépôt dans
    `/opt/tgv-max`, branche `deploy/ailcope`. Conteneur `fp-relay` lancé par
    `compose.yaml` (projet `tgvmax-relay`, image
-   `mcr.microsoft.com/playwright:v1.66.1-noble`, réseau de l'hôte, écoute sur
+   `mcr.microsoft.com/playwright:v1.66.1-noble` épinglée par digest, exécutée
+   en `pwuser` sans capacité ni élévation de privilèges, réseau de l'hôte, écoute sur
    `192.168.1.211:8099`).
 2. Clients, tous sur le CT 206 (192.168.1.209) :
    - `ops/watch.py` (`freeplaces.relay_url` = `http://192.168.1.211:8099`) ;
@@ -75,9 +102,13 @@ domaine du site en production), `TTL_MINUTES`.
 
 5. Contrôler :
    - `curl -s http://192.168.1.211:8099/health` doit rendre `{"healthy":true,...}` ;
+   - `docker exec fp-relay id` doit rendre `pwuser` ; si le conteneur ne
+     démarre pas (« Cannot find module »), le dossier monté n'est pas lisible
+     par « autres » : `chmod -R o+rX /opt/tgv-max/ops/freeplaces-relay` ;
    - depuis le CT 206, une recherche (`/search-freeplaces-proposals?origin=FRRHE&destination=FRXSW&departureDateTime=AAAA-MM-JJ`) doit rendre 200.
 6. Monter la version de Playwright : changer en même temps `package.json`,
-   `package-lock.json` et l'image de `compose.yaml`. Le Firefox de l'image doit
+   `package-lock.json` et l'image de `compose.yaml` (tag **et** digest, voir la
+   commande en commentaire dans le fichier). Le Firefox de l'image doit
    être celui que la bibliothèque attend.
 7. Journal : `docker logs fp-relay`. « ENOENT ... firefox/lock » = verrou
    orphelin ; `docker compose up -d --force-recreate` le retire.
