@@ -57,7 +57,7 @@ domaine du site en production), `TTL_MINUTES`.
 1. Où : CT 211 (`browser`, 192.168.1.211). Clone HTTPS du dépôt dans
    `/opt/tgv-max`, branche `deploy/ailcope`. Conteneur `fp-relay` lancé par
    `compose.yaml` (projet `tgvmax-relay`, image
-   `mcr.microsoft.com/playwright:v1.56.0-noble`, réseau de l'hôte, écoute sur
+   `mcr.microsoft.com/playwright:v1.66.1-noble`, réseau de l'hôte, écoute sur
    `192.168.1.211:8099`).
 2. Clients, tous sur le CT 206 (192.168.1.209) :
    - `ops/watch.py` (`freeplaces.relay_url` = `http://192.168.1.211:8099`) ;
@@ -69,7 +69,7 @@ domaine du site en production), `TTL_MINUTES`.
    ```sh
    cd /opt/tgv-max && git pull --ff-only
    cd ops/freeplaces-relay
-   docker run --rm -v "$PWD":/app -w /app mcr.microsoft.com/playwright:v1.56.0-noble npm ci --omit=dev
+   docker run --rm -v "$PWD":/app -w /app mcr.microsoft.com/playwright:v1.66.1-noble npm ci --omit=dev
    docker compose up -d --force-recreate
    ```
 

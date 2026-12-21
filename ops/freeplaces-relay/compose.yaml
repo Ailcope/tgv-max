@@ -5,7 +5,7 @@ services:
   fp-relay:
     # Même version que la dépendance playwright de package.json : l'image porte
     # le Firefox (firefox-1495) que cette version sait lancer.
-    image: mcr.microsoft.com/playwright:v1.56.0-noble
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
     container_name: fp-relay
     restart: unless-stopped
     # Réseau de l'hôte : l'écoute se fait sur l'IP LAN du CT, le pare-feu PVE
