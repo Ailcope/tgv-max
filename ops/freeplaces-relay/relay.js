@@ -22,7 +22,7 @@
 
 import http from "node:http";
 import { firefox } from "playwright";
-import { ENDPOINT, createHandler, createService } from "./lib.js";
+import { createFetcher, createHandler, createService } from "./lib.js";
 
 const PORT = Number(process.env.PORT ?? 8099);
 const HOST = process.env.HOST ?? "127.0.0.1";
@@ -33,16 +33,13 @@ const TTL_MS = Number(process.env.TTL_MINUTES ?? 20) * 60_000;
 
 const PLANNER = "https://www.maxjeune-tgvinoui.sncf/sncf-connect/max-planner";
 
-let page = null;
-
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
 /**
  * La page qui porte la session. Recréée à la demande : le navigateur peut
  * mourir, et la session finit de toute façon par expirer.
  */
-async function ensurePage() {
-  if (page && !page.isClosed()) return page;
+async function openPage() {
   log("ouverture d'une session MAX Planner");
   const browser = await firefox.launch({ headless: true });
   try {
@@ -55,7 +52,6 @@ async function ensurePage() {
     await p.goto(PLANNER, { waitUntil: "domcontentloaded", timeout: 60_000 });
     // Le challenge anti-bot se résout en arrière-plan, il lui faut ces secondes.
     await p.waitForTimeout(6000);
-    page = p;
     return p;
   } catch (err) {
     // Sans cela, chaque échec laisse un Firefox ouvert derrière lui.
@@ -64,33 +60,7 @@ async function ensurePage() {
   }
 }
 
-/** Un appel au service, depuis le contexte de la page. */
-async function fetchProposals(origin, destination, date) {
-  const p = await ensurePage();
-  const result = await p.evaluate(
-    async ([endpoint, o, d, when]) => {
-      const url = endpoint + "?origin=" + o + "&destination=" + d + "&departureDateTime=" + when;
-      const res = await fetch(url);
-      if (!res.ok) return { status: res.status };
-      return { status: 200, body: await res.json() };
-    },
-    [ENDPOINT, origin, destination, `${date}T00:00:00.000Z`],
-  );
-  if (result.status !== 200) {
-    // Un 403 signifie que la session est tombée : on la jette pour que la
-    // requête suivante en ouvre une neuve, sinon on reste bloqué en boucle.
-    if (result.status === 403) {
-      await page
-        ?.context()
-        .browser()
-        ?.close()
-        .catch(() => {});
-      page = null;
-    }
-    throw new Error(`service amont ${result.status}`);
-  }
-  return result.body;
-}
+const { fetchProposals, drop } = createFetcher({ openPage });
 
 /**
  * Cache borné, file sérialisée (une seule page, un seul contexte) et plafond de
@@ -106,11 +76,7 @@ server.listen(PORT, HOST, () => log(`relais places libres sur http://${HOST}:${P
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     server.close();
-    page
-      ?.context()
-      .browser()
-      ?.close()
-      .catch(() => {});
+    drop();
     process.exit(0);
   });
 }
@@ -121,11 +87,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 for (const evt of ["uncaughtException", "unhandledRejection"]) {
   process.on(evt, (err) => {
     log(evt, String(err?.stack ?? err));
-    page
-      ?.context()
-      .browser()
-      ?.close()
-      .catch(() => {});
+    drop();
     process.exit(1);
   });
 }

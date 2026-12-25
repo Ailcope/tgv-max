@@ -12,6 +12,10 @@ export const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_DAYS_AHEAD = 31;
 export const MAX_PENDING = 20;
 export const CACHE_MAX = 500;
+/** Délai maximal d'un appel amont : au-delà, la file resterait bloquée. */
+export const FETCH_TIMEOUT_MS = 15_000;
+/** Échecs amont de suite à partir desquels `/health` se déclare en panne. */
+export const UNHEALTHY_AFTER = 5;
 /** Base fictive : l'URL de la requête ne doit jamais dépendre de `Host`. */
 const URL_BASE = "http://relais.local";
 
@@ -88,6 +92,80 @@ export class BusyError extends Error {
 }
 
 /**
+ * Les appels amont, depuis le contexte d'une page gardée ouverte. `openPage()`
+ * en ouvre une. La page (et son navigateur) est jetée dès qu'elle devient
+ * suspecte, pour que l'appel suivant rouvre une session : 403, `evaluate` qui
+ * lève, réponse non JSON ou délai dépassé.
+ */
+export function createFetcher({ openPage, timeoutMs = FETCH_TIMEOUT_MS }) {
+  let page = null;
+
+  function drop() {
+    const old = page;
+    page = null;
+    // Sans attendre : un navigateur figé ne doit pas retenir la file.
+    old
+      ?.context()
+      .browser()
+      ?.close()
+      .catch(() => {});
+  }
+
+  async function fetchProposals(origin, destination, date) {
+    if (!page || page.isClosed()) page = await openPage();
+    let timer;
+    let result;
+    try {
+      result = await Promise.race([
+        page.evaluate(
+          // Exécutée dans la page : elle ne voit que ses arguments.
+          async ([endpoint, o, d, when, ms]) => {
+            const url =
+              endpoint + "?origin=" + o + "&destination=" + d + "&departureDateTime=" + when;
+            const ctl = new AbortController();
+            const stop = setTimeout(() => ctl.abort(new Error("délai dépassé")), ms);
+            try {
+              const res = await fetch(url, { signal: ctl.signal });
+              if (!res.ok) return { status: res.status };
+              try {
+                return { status: res.status, body: await res.json() };
+              } catch (err) {
+                if (ctl.signal.aborted) throw err;
+                return { status: res.status, invalid: true };
+              }
+            } finally {
+              clearTimeout(stop);
+            }
+          },
+          [ENDPOINT, origin, destination, `${date}T00:00:00.000Z`, timeoutMs],
+        ),
+        // Une page figée ne déclenchera jamais son propre délai.
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("service amont : délai dépassé")), timeoutMs);
+        }),
+      ]);
+    } catch (err) {
+      drop();
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (result.invalid) {
+      drop();
+      throw new Error(`service amont ${result.status} : réponse non JSON`);
+    }
+    if (result.status !== 200) {
+      // Un 403 signifie que la session est tombée.
+      if (result.status === 403) drop();
+      throw new Error(`service amont ${result.status}`);
+    }
+    return result.body;
+  }
+
+  return { fetchProposals, drop };
+}
+
+/**
  * Cache + file sérialisée + plafond. `fetchProposals(o, d, date)` fait l'appel
  * réel ; les appels passent l'un après l'autre. Les requêtes identiques
  * simultanées partagent le même appel. Une requête ne compte dans la file que
@@ -104,6 +182,8 @@ export function createService({
   const inflight = new Map();
   let queue = Promise.resolve();
   let pending = 0;
+  let failures = 0;
+  let lastSuccess = null;
 
   function proposals(origin, destination, date) {
     const key = `${origin}|${destination}|${date}`;
@@ -118,7 +198,15 @@ export function createService({
         // Le cache a pu se remplir pendant l'attente dans la file.
         const again = cache.get(key);
         if (again !== undefined) return again;
-        const body = await fetchProposals(origin, destination, date);
+        let body;
+        try {
+          body = await fetchProposals(origin, destination, date);
+        } catch (err) {
+          failures++;
+          throw err;
+        }
+        failures = 0;
+        lastSuccess = new Date(clock()).toISOString();
         cache.set(key, body);
         return body;
       })
@@ -135,6 +223,7 @@ export function createService({
   return {
     proposals,
     stats: () => ({ cached: cache.size, pending }),
+    health: () => ({ healthy: failures < UNHEALTHY_AFTER, lastSuccess }),
   };
 }
 
@@ -176,7 +265,10 @@ export function createHandler({
         return res.end();
       }
       if (url.pathname === "/health") {
-        return send(res, 200, { healthy: true, ...service.stats() });
+        const health = service.health();
+        const status = health.healthy ? 200 : 503;
+        // Jamais gardé par un cache : l'état doit être celui de maintenant.
+        return send(res, status, { ...health, ...service.stats() }, { "Cache-Control": "no-store" });
       }
       if (url.pathname !== ENDPOINT && url.pathname !== "/search-freeplaces-proposals") {
         return send(res, 404, { error: "not found" });
