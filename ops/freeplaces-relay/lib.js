@@ -20,8 +20,16 @@ export const REOPEN_AFTER_MS = 30_000;
 /** `/health` se déclare en panne après tant d'échecs de suite, et tant de temps sans succès. */
 export const UNHEALTHY_AFTER = 5;
 export const UNHEALTHY_SILENCE_MS = 10 * 60_000;
-/** Codes amont qui refusent la demande (couple inconnu, date) sans rien dire du service. */
-export const REFUSED = new Set([400, 404, 422]);
+/** Codes amont qui refusent la demande sans rien dire de la santé du service. */
+export const REFUSED = new Set([400, 422]);
+/**
+ * Le MAX Planner n'a rien à vendre sur ce couple ce jour-là : il le dit par un
+ * 404 porteur d'un de ces codes (« OD not found: no need to retry »,
+ * « No travel found at the requested dates »). C'est une réponse, pas un échec.
+ * Tout autre 404 en est un : l'adresse du service a pu changer, et le prendre
+ * pour « rien » ferait passer tous les trains pour complets.
+ */
+const NOTHING_TO_SELL = /^SYG_404\d{2}$/;
 /** Un refus est retenu quelques minutes : il coûterait sinon un appel à chaque visiteur. */
 export const REFUSED_TTL_MS = 5 * 60_000;
 /** Les navigateurs ne gardent une réponse qu'un instant : le relais a son propre cache. */
@@ -179,7 +187,10 @@ export function createFetcher({
             const stop = setTimeout(() => ctl.abort(new Error("délai dépassé")), ms);
             try {
               const res = await fetch(url, { signal: ctl.signal });
-              if (!res.ok) return { status: res.status };
+              if (!res.ok) {
+                const said = res.status === 404 ? await res.json().catch(() => null) : null;
+                return { status: res.status, code: said?.errorCode };
+              }
               try {
                 return { status: res.status, body: await res.json() };
               } catch (err) {
@@ -202,6 +213,9 @@ export function createFetcher({
     if (result.invalid) {
       drop();
       throw new Error(`service amont ${result.status} : réponse non JSON`);
+    }
+    if (result.status === 404 && NOTHING_TO_SELL.test(result.code ?? "")) {
+      return { proposals: [], ratio: 0, updated: clock() };
     }
     if (result.status !== 200) {
       if (REFUSED.has(result.status)) throw new RefusedError(result.status);

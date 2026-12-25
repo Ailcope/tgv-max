@@ -167,3 +167,26 @@ test("un refus amont n'est ni une panne, ni redemandé à chaque visiteur", asyn
   assert.equal(calls, 6);
   assert.equal(p.count.closed, 0);
 });
+
+test("404 « OD not found » du MAX Planner : rien à proposer, c'est une réponse", async (t) => {
+  const p = planner(t, async () => ({
+    ok: false,
+    status: 404,
+    json: async () => ({ errorCode: "SYG_40416", message: "OD not found: no need to retry" }),
+  }));
+  const f = createFetcher({ openPage: p.openPage, clock: () => 1234 });
+  assert.deepEqual(await call(f), { proposals: [], ratio: 0, updated: 1234 });
+  assert.equal(p.count.closed, 0);
+});
+
+test("un 404 sans ce code n'est pas « rien » : l'adresse a pu changer", async (t) => {
+  for (const json of [async () => JSON.parse("<html>"), async () => ({ error: "not found" })]) {
+    const p = planner(t, async () => ({ ok: false, status: 404, json }));
+    const f = createFetcher({ openPage: p.openPage });
+    const service = createService({ fetchProposals: f.fetchProposals });
+    for (let i = 0; i < 5; i++) {
+      await assert.rejects(service.proposals("FRPLY", "FRLPD", `2026-12-2${i}`), /amont 404/);
+    }
+    assert.equal(service.health().healthy, false);
+  }
+});
