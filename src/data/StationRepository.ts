@@ -7,11 +7,13 @@ import {
   WALK_MINUTES,
 } from "@/domain/interchanges";
 import type { Station } from "@/domain/models";
-import { normalize } from "@/lib/text";
+import { expandSaint, fold, normalize } from "@/lib/text";
 
 /** Shape of an entry in `stations.json` (searchKey is derived at load time). */
 export interface RawStation {
   name: string;
+  /** Nom officiel à afficher (ex. `"Béziers"`) ; `name` reste la clé des requêtes. */
+  label?: string;
   lat: number;
   lon: number;
   country: string;
@@ -33,12 +35,22 @@ export interface RawStation {
 export class StationRepository {
   private readonly stations: Station[];
   private readonly byKey = new Map<string, Station>();
+  private readonly byLabel = new Map<string, Station>();
+  /** Textes dans lesquels {@link search} cherche : nom brut et nom affiché. */
+  private readonly haystacks: { station: Station; texts: string[] }[];
   /** Table des échangeurs, calculée au premier besoin (voir {@link hub}). */
   private interchanges?: Map<string, string>;
 
   constructor(data: RawStation[] = stationsData as unknown as RawStation[]) {
     this.stations = data.map((s) => ({ ...s, searchKey: normalize(s.name) }));
-    for (const s of this.stations) this.byKey.set(s.searchKey, s);
+    for (const s of this.stations) {
+      this.byKey.set(s.searchKey, s);
+      if (s.label) this.byLabel.set(expandSaint(fold(s.label)), s);
+    }
+    this.haystacks = this.stations.map((station) => {
+      const plain = [station.name, station.label ?? station.name].map(fold);
+      return { station, texts: [...plain, ...plain.map(expandSaint)] };
+    });
   }
 
   /** All stations, ordered by popularity (as generated). */
@@ -84,28 +96,31 @@ export class StationRepository {
    * gares de son échangeur, comme avant.
    */
   serves(endpoint: string, station: string): boolean {
-    if (!this.get(endpoint)?.city) return true;
-    return normalize(station) === normalize(endpoint);
+    const wanted = this.get(endpoint);
+    if (!wanted?.city) return true;
+    return normalize(station) === wanted.searchKey;
   }
 
-  /** Exact lookup by raw or pretty name (normalized). */
+  /** Exact lookup by raw name, then by displayed label. */
   get(name: string): Station | undefined {
-    return this.byKey.get(normalize(name));
+    return this.byKey.get(normalize(name)) ?? this.byLabel.get(expandSaint(fold(name)));
   }
 
   /**
-   * Search stations by substring (accent-insensitive). Prefix matches rank
-   * before inner matches; results keep the popularity order within each group.
+   * Search stations by substring of the raw name or label, ignoring accents,
+   * hyphens and apostrophes, with « st » and « saint » equivalent. Prefix
+   * matches rank before inner matches; results keep the popularity order within
+   * each group.
    */
   search(term: string, limit = 40): Station[] {
-    const t = normalize(term);
-    if (!t) return this.stations.slice(0, limit);
+    const typed = fold(term);
+    if (!typed) return this.stations.slice(0, limit);
+    const terms = [typed, expandSaint(typed)];
     const starts: Station[] = [];
     const contains: Station[] = [];
-    for (const s of this.stations) {
-      const i = s.searchKey.indexOf(t);
-      if (i === 0) starts.push(s);
-      else if (i > 0) contains.push(s);
+    for (const { station, texts } of this.haystacks) {
+      if (texts.some((h) => terms.some((t) => h.startsWith(t)))) starts.push(station);
+      else if (texts.some((h) => terms.some((t) => h.includes(t)))) contains.push(station);
     }
     return [...starts, ...contains].slice(0, limit);
   }

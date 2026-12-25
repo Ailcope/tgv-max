@@ -60,6 +60,37 @@ export function select(
 }
 
 /** A `<button>` with the given class + click handler. */
-export function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
-  return el("button", { class: className, text: label, onclick: onClick });
+export function button(
+  label: string,
+  className: string,
+  onClick: (e: Event) => void,
+): HTMLButtonElement {
+  return el("button", { type: "button", class: className, text: label, onclick: onClick });
+}
+
+const FOCUSABLE = "a[href], button, summary";
+const nameOf = (n: Element): string =>
+  [n.tagName, n.getAttribute("href"), n.getAttribute("aria-label") ?? n.textContent].join("|");
+
+/**
+ * Redessine un bloc sans perdre le lecteur : le focus revient à l'élément
+ * équivalent (sinon au bloc lui-même), et ce qui était déplié le reste.
+ */
+export function redraw(root: HTMLElement, update: () => void): void {
+  const active = root.contains(document.activeElement) ? document.activeElement : null;
+  const focused = active && nameOf(active);
+  const unfolded = new Set(
+    [...root.querySelectorAll("details[open] > summary")].map((s) => nameOf(s)),
+  );
+  update();
+  if (unfolded.size) {
+    for (const s of root.querySelectorAll("details > summary")) {
+      if (unfolded.has(nameOf(s))) (s.parentElement as HTMLDetailsElement).open = true;
+    }
+  }
+  if (!active || root.contains(active)) return;
+  const twin = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
+    (n) => nameOf(n) === focused,
+  );
+  (twin ?? root).focus({ preventScroll: true });
 }

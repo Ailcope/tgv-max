@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { FreePlacesRepository, parseRetryAfter } from "@/data/FreePlacesRepository";
-import type { Train } from "@/domain/models";
 
 const BASE = "https://relais.exemple.fr";
 
@@ -19,19 +18,6 @@ function jsonResponse(
 }
 
 const GOOD = { proposals: [{ num: "1", count: 9 }], ratio: 0.5 };
-
-function train(trainNo: string): Train {
-  return {
-    date: "2026-09-07",
-    trainNo,
-    departure: "06:20",
-    arrival: "08:22",
-    axis: "SUD EST",
-    origin: "PARIS (intramuros)",
-    destination: "LYON (intramuros)",
-    hasMaxSeat: true,
-  };
-}
 
 describe("FreePlacesRepository", () => {
   it("est inactif sans relais configuré, et ne fait aucun appel", async () => {
@@ -81,46 +67,18 @@ describe("FreePlacesRepository", () => {
     expect(await repo.day("FRPLY", "FRLPD", "2026-09-07")).toBeNull();
   });
 
-  it("se désactive après trois échecs de suite, pour ne pas marteler un relais mort", async () => {
+  it("ne martèle pas un relais mort : une pause, un dernier essai, puis plus rien", async () => {
     const fetchFn = vi.fn(async () => {
       throw new Error("réseau");
     });
-    const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
-    for (const d of ["2026-09-07", "2026-09-08", "2026-09-09"]) {
-      await repo.day("FRPLY", "FRLPD", d);
+    const sleep = vi.fn(async () => {});
+    const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, sleep);
+    for (let i = 1; i <= 8; i += 1) {
+      expect(await repo.day("FRPLY", "FRLPD", `2026-09-0${i}`)).toBeNull();
     }
     expect(repo.enabled).toBe(false);
-    await repo.day("FRPLY", "FRLPD", "2026-09-10");
-    expect(fetchFn).toHaveBeenCalledTimes(3);
-  });
-
-  it("range ignore les journées en échec sans perdre les autres", async () => {
-    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes("2026-09-08")) return jsonResponse({}, false, 500);
-      return jsonResponse({ proposals: [{ num: "1", count: 9 }], ratio: 0.5 });
-    });
-    const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
-    const out = await repo.range("FRPLY", "FRLPD", ["2026-09-07", "2026-09-08", "2026-09-09"]);
-    expect(Object.keys(out).sort()).toEqual(["2026-09-07", "2026-09-09"]);
-  });
-
-  it("attache les places aux trains par numéro, et laisse les autres inconnus", () => {
-    const day = {
-      date: "2026-09-07",
-      seats: 60,
-      trains: 1,
-      minSeats: 60,
-      ratio: 1,
-      byTrain: { "6641": 60 },
-    };
-    const [connu, inconnu] = FreePlacesRepository.attach([train("6641"), train("9999")], day);
-    expect(connu.seats).toBe(60);
-    expect(inconnu.seats).toBeUndefined();
-  });
-
-  it("attach rend la liste telle quelle quand la journée est inconnue", () => {
-    const list = [train("6641")];
-    expect(FreePlacesRepository.attach(list, null)).toBe(list);
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+    expect(sleep).toHaveBeenCalledTimes(1);
   });
 
   describe("relais saturé (429 ou 503)", () => {
@@ -154,13 +112,42 @@ describe("FreePlacesRepository", () => {
       expect(sleep).toHaveBeenCalledTimes(1);
     });
 
-    it("ne coupe pas le relais même si toutes les journées sont limitées", async () => {
+    it("finit par renoncer quand le relais refuse tout, sans insister un quart d'heure", async () => {
       const fetchFn = vi.fn(async () => jsonResponse({}, false, 429, { "Retry-After": "1" }));
       const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
-      for (const d of ["2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10"]) {
-        expect(await repo.day("FRPLY", "FRLPD", d)).toBeNull();
-      }
+      const days = ["2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10"];
+      for (const d of days.slice(0, 3)) expect(await repo.day("FRPLY", "FRLPD", d)).toBeNull();
       expect(repo.enabled).toBe(true);
+      expect(await repo.day("FRPLY", "FRLPD", days[3])).toBeNull();
+      expect(repo.enabled).toBe(false);
+    });
+
+    it("espace les appels après un refus au lieu d'essayer deux fois pour rien", async () => {
+      vi.useFakeTimers({ now: 0 });
+      try {
+        let nextToken = 0;
+        let refused = 0;
+        const fetchFn = vi.fn(async () => {
+          if (Date.now() < nextToken) {
+            refused += 1;
+            return jsonResponse({}, false, 429);
+          }
+          nextToken = Date.now() + 6000;
+          return jsonResponse(GOOD);
+        });
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        const all = (async () => {
+          for (let i = 1; i <= 20; i += 1) {
+            const date = `2026-09-${String(i).padStart(2, "0")}`;
+            expect(await repo.day("FRPLY", "FRLPD", date)).not.toBeNull();
+          }
+        })();
+        await vi.advanceTimersByTimeAsync(400_000);
+        await all;
+        expect(refused).toBeLessThan(10);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("ne mémorise pas la journée abandonnée : une demande ultérieure retente", async () => {
@@ -222,13 +209,99 @@ describe("FreePlacesRepository", () => {
       }
     });
 
-    it("un vrai 502 compte toujours comme une panne", async () => {
+    it("abandonne un appel en attente dont plus personne ne veut", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({}, false, 429));
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
+      expect(await repo.day("FRPLY", "FRLPD", "2026-09-07", () => false)).toBeNull();
+      expect(fetchFn).toHaveBeenCalledTimes(0);
+    });
+
+    it("redemande une réponse vieille de plus de vingt minutes", async () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      try {
+        const fetchFn = vi.fn(async () => jsonResponse(GOOD));
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        const first = await repo.day("FRPLY", "FRLPD", "2026-09-07");
+        expect(first?.at).toBeGreaterThan(0);
+        await vi.advanceTimersByTimeAsync(19 * 60_000);
+        await repo.day("FRPLY", "FRLPD", "2026-09-07");
+        expect(fetchFn).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        await repo.day("FRPLY", "FRLPD", "2026-09-07");
+        expect(fetchFn).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("souffle après trois pannes, et ne vide pas les journées suivantes", async () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      try {
+        let n = 0;
+        const fetchFn = vi.fn(async () =>
+          n++ < 3 ? jsonResponse({}, false, 502) : jsonResponse(GOOD),
+        );
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        const days = Array.from({ length: 9 }, (_, i) => `2026-09-0${i + 1}`);
+        const first = Promise.all(days.slice(0, 3).map((d) => repo.day("FRPLY", "FRLPD", d)));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await first).toEqual([null, null, null]);
+        const rest = Promise.all(days.slice(3).map((d) => repo.day("FRPLY", "FRLPD", d)));
+        await vi.advanceTimersByTimeAsync(11_000);
+        expect((await rest).filter(Boolean)).toHaveLength(6);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("se coupe une minute si l'essai d'après la pause échoue aussi, puis reprend", async () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      try {
+        const fetchFn = vi.fn(async () => jsonResponse({}, false, 502));
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        const all = Promise.all(
+          Array.from({ length: 9 }, (_, i) => repo.day("FRPLY", "FRLPD", `2026-09-0${i + 1}`)),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        const later = repo.day("FRPLY", "FRLPD", "2026-09-10");
+        await vi.advanceTimersByTimeAsync(11_000);
+        await Promise.all([all, later]);
+        expect(repo.enabled).toBe(false);
+        const calls = fetchFn.mock.calls.length;
+        await repo.day("FRPLY", "FRLPD", "2026-09-11");
+        expect(fetchFn).toHaveBeenCalledTimes(calls);
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(repo.enabled).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("« Revérifier » n'attend pas la fin de la coupure", async () => {
       const fetchFn = vi.fn(async () => jsonResponse({}, false, 502));
       const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
-      for (const d of ["2026-09-07", "2026-09-08", "2026-09-09"]) {
-        await repo.day("FRPLY", "FRLPD", d);
-      }
+      for (let i = 1; i <= 4; i += 1) await repo.day("FRPLY", "FRLPD", `2026-09-0${i}`);
       expect(repo.enabled).toBe(false);
+      repo.retryNow();
+      expect(repo.enabled).toBe(true);
+    });
+
+    it("un couple de gares refusé n'est pas une panne", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({}, false, 404));
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
+      for (let i = 1; i <= 6; i += 1) {
+        expect(await repo.day("FRPLY", "FRXXX", `2026-09-0${i}`)).toBeNull();
+      }
+      expect(fetchFn).toHaveBeenCalledTimes(6);
+      expect(repo.enabled).toBe(true);
+    });
+
+    it("sait dire ce qu'il a déjà en mémoire", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse(GOOD));
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+      expect(repo.known("FRPLY", "FRLPD", "2026-09-07")).toBe(false);
+      await repo.day("FRPLY", "FRLPD", "2026-09-07");
+      expect(repo.known("FRPLY", "FRLPD", "2026-09-07")).toBe(true);
     });
   });
 

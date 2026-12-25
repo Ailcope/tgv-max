@@ -50,7 +50,8 @@ export function planDayTrips(
 ): DayTrip[] {
   const trips: DayTrip[] = [];
   for (const date of Object.keys(outboundByDate)) {
-    const outs = outboundByDate[date];
+    // Un train de nuit arrive le lendemain : il n'a pas sa place dans une journée.
+    const outs = outboundByDate[date]?.filter((t) => t.arrival > t.departure);
     const ins = inboundByDate[date];
     if (!outs?.length || !ins?.length) continue;
     const outbound = earliestArrival(outs);
@@ -133,9 +134,9 @@ export function asJourney(t: Train): Journey {
  * retour (départ le plus tard) : c'est ce qui laisse le plus de temps sur
  * place, et c'est ce qu'on cherche presque toujours.
  *
- * Un aller-retour le même jour n'est retenu que si le retour part après
- * l'arrivée de l'aller : sans cette garde, on proposerait de rentrer avant
- * d'être parti.
+ * Le retour n'est retenu que s'il part après l'arrivée de l'aller : sans cette
+ * garde, on proposerait de rentrer avant d'être arrivé, le jour même ou au
+ * lendemain d'un train de nuit.
  */
 export function planDatedTrips(
   outbound: Record<string, Journey[]>,
@@ -163,8 +164,8 @@ export function planDatedTrips(
       const back = ins.reduce((a, b) =>
         hhmmToMinutes(b.departure) > hhmmToMinutes(a.departure) ? b : a,
       );
-      // Même jour : le retour doit partir après l'arrivée de l'aller.
-      if (nights === 0 && hhmmToMinutes(back.departure) <= endOf(best)) continue;
+      // Le retour doit partir après l'arrivée de l'aller, qui peut tomber le lendemain.
+      if (nights * 24 * 60 + hhmmToMinutes(back.departure) <= endOf(best)) continue;
       trips.push({ departDate, returnDate, nights, outbound: best, back });
     }
   }

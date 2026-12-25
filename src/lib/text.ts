@@ -1,4 +1,5 @@
 /** Text helpers for station names. */
+import stationsData from "@/assets/data/stations.json";
 
 /**
  * Normalize a station name for accent-insensitive search / lookup:
@@ -16,10 +17,29 @@ export function normalize(s: string): string {
 }
 
 /**
- * Prettify a raw SNCF name: `"PARIS (intramuros)"` → `"Paris (toutes gares)"`.
- * Le nom de ville couvre toutes les gares de la ville, d'où cette mention.
+ * Forme de recherche : {@link normalize}, sans traits d'union, apostrophes ni
+ * points. Sert à comparer une saisie, jamais de clé d'identité.
+ */
+export function fold(s: string): string {
+  return normalize(s.replace(/[-–—'’./]/g, " "));
+}
+
+/** « ST » et « STE » écrits en toutes lettres, sur une chaîne passée par {@link fold}. */
+export function expandSaint(folded: string): string {
+  return folded.replace(/\bST(E?)\b/g, "SAINT$1");
+}
+
+const labels = new Map(
+  (stationsData as { name: string; label: string }[]).map((s) => [normalize(s.name), s.label]),
+);
+
+/**
+ * Nom à afficher pour un nom brut du jeu : le `label` du catalogue
+ * (`"BEZIERS"` → `"Béziers"`), sinon une simple mise en majuscules.
  */
 export function prettyStation(name: string): string {
+  const label = labels.get(normalize(name));
+  if (label) return label;
   const s = name.toLowerCase().replace(/\b([a-zà-ÿ])/g, (m) => m.toUpperCase());
   return s
     .replace(/\(Intramuros\)/, "(toutes gares)")

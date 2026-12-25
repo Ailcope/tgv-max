@@ -19,9 +19,9 @@ const ORDER: ThemeChoice[] = ["auto", "light", "dark"];
 
 /** Intitulé du bouton pour chaque état, l'emoji disant l'état courant. */
 export const THEME_LABELS: Record<ThemeChoice, string> = {
-  auto: "🌗 Auto",
-  light: "☀️ Clair",
-  dark: "🌙 Sombre",
+  auto: "Thème : automatique",
+  light: "Thème : clair",
+  dark: "Thème : sombre",
 };
 
 /** Le choix retenu, `"auto"` tant que le visiteur n'a rien décidé. */

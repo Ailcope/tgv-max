@@ -3,30 +3,33 @@ import type { Station } from "@/domain/models";
 import { recentStations, rememberStation } from "@/lib/recent";
 import { prettyStation } from "@/lib/text";
 import { clear, el } from "../dom";
-import { flag } from "./flags";
+import { countryName } from "./countries";
 
 export interface StationPickerOptions {
   placeholder?: string;
-  /** Initial station, selected silently (does not fire `onSelect`). */
+  /** Gare de départ, choisie sans déclencher `onSelect`. */
   value?: string;
   onSelect?: (station: Station) => void;
 }
 
+let nextId = 0;
+
 /**
- * Searchable station selector with keyboard navigation.
- * Search/lookup is delegated to {@link StationRepository}; this class is
- * purely presentational. Initial values are set silently, so views can set
- * defaults then trigger their first load explicitly (no init-order hacks).
+ * Champ de recherche de gare, utilisable au clavier et par un lecteur d'écran
+ * (motif « combobox »). La recherche est déléguée à {@link StationRepository}.
  */
 export class StationPicker {
   readonly element: HTMLElement;
   private readonly input: HTMLInputElement;
   private readonly menu: HTMLElement;
+  private readonly menuId = `gares-${(nextId += 1)}`;
   private results: Station[] = [];
   /** Les lignes cliquables du menu, intitulés de section exclus. */
   private rows: HTMLElement[] = [];
   private active = -1;
   private selected: Station | null = null;
+  /** La gare d'avant la saisie en cours, rendue si l'on renonce. */
+  private previous: Station | null = null;
 
   constructor(
     private readonly repo: StationRepository,
@@ -35,58 +38,65 @@ export class StationPicker {
     this.input = el("input", {
       class: "picker-input",
       type: "text",
-      placeholder: opts.placeholder ?? "Gare…",
+      placeholder: opts.placeholder ?? "Gare",
       autocomplete: "off",
+      autocapitalize: "off",
       spellcheck: "false",
+      role: "combobox",
+      "aria-autocomplete": "list",
+      "aria-expanded": "false",
+      "aria-controls": this.menuId,
     });
-    this.menu = el("div", { class: "picker-menu hidden" });
+    this.menu = el("div", { class: "picker-menu", id: this.menuId, role: "listbox" });
+    this.menu.hidden = true;
     this.element = el("div", { class: "picker" }, [this.input, this.menu]);
     this.wire();
     if (opts.value) this.set(opts.value);
   }
 
-  /** Raw SNCF name of the selected station (for API queries), or `null`. */
+  /** Nom brut SNCF de la gare choisie (pour les requêtes), ou `null`. */
   get value(): string | null {
     return this.selected?.name ?? null;
   }
 
-  get station(): Station | null {
-    return this.selected;
-  }
-
-  /** Select a station by name without firing `onSelect`. */
+  /** Choisit une gare par son nom, sans déclencher `onSelect` ; inconnue, le champ se vide. */
   set(name: string): void {
-    const s = this.repo.get(name);
-    if (s) {
-      this.selected = s;
-      this.input.value = prettyStation(s.name);
-    }
+    this.selected = this.repo.get(name) ?? null;
+    this.previous = this.selected;
+    this.input.value = this.selected ? prettyStation(this.selected.name) : "";
   }
 
   clear(): void {
     this.selected = null;
+    this.previous = null;
     this.input.value = "";
   }
 
   private choose(s: Station): void {
+    const changed = this.previous?.name !== s.name;
     this.selected = s;
+    this.previous = s;
     this.input.value = prettyStation(s.name);
-    this.menu.classList.add("hidden");
+    this.close();
     rememberStation(s.name);
-    this.opts.onSelect?.(s);
+    if (changed) this.opts.onSelect?.(s);
+  }
+
+  private close(): void {
+    this.menu.hidden = true;
+    this.active = -1;
+    this.input.setAttribute("aria-expanded", "false");
+    this.input.removeAttribute("aria-activedescendant");
   }
 
   /**
-   * Ce que propose le menu selon ce qui est saisi.
-   *
-   * Champ vide, le catalogue commence par les gares les plus fréquentées, ce
-   * qui ne dit rien de la personne devant l'écran. Ses dernières gares
-   * passent donc devant : c'est presque toujours l'une d'elles qu'elle
-   * cherche. Dès qu'elle tape, la recherche reprend ses droits.
+   * Ce que propose le menu. Champ vide ou gare déjà choisie : les dernières
+   * gares d'abord, puis les plus fréquentées. Dès qu'on tape, la recherche.
    */
   private suggest(): void {
-    const found = this.repo.search(this.input.value);
-    if (this.input.value.trim()) {
+    const typed = this.selected ? "" : this.input.value.trim();
+    const found = this.repo.search(typed);
+    if (typed) {
       this.render(found);
       return;
     }
@@ -106,28 +116,38 @@ export class StationPicker {
     this.active = -1;
     clear(this.menu);
     if (!this.results.length) {
-      this.menu.classList.add("hidden");
-      return;
+      this.menu.appendChild(
+        el("p", { class: "picker-none", text: "Aucune gare à ce nom dans les données MAX." }),
+      );
     }
-    if (recent.length) this.menu.appendChild(el("div", { class: "picker-head", text: "Récentes" }));
+    if (recent.length) this.heading("Vos dernières gares");
     recent.forEach((s) => this.addRow(s));
-    if (recent.length && list.length) {
-      this.menu.appendChild(el("div", { class: "picker-head", text: "Autres gares" }));
-    }
+    if (recent.length && list.length) this.heading("Toutes les gares");
     list.forEach((s) => this.addRow(s));
-    this.menu.classList.remove("hidden");
+    this.menu.hidden = false;
+    this.input.setAttribute("aria-expanded", "true");
+  }
+
+  private heading(text: string): void {
+    this.menu.appendChild(el("div", { class: "picker-head", role: "presentation", text }));
   }
 
   /** Ajoute une ligne de gare et l'enregistre pour la navigation au clavier. */
   private addRow(s: Station): void {
     const i = this.rows.length;
-    const row = el("div", { class: "picker-opt" }, [
-      el("span", { class: "po-name", text: prettyStation(s.name) }),
-      el("span", { class: "po-flag", text: flag(s.country) }),
-    ]);
+    const country = countryName(s.country);
+    const row = el(
+      "div",
+      { class: "picker-opt", role: "option", id: `${this.menuId}-${i}`, "aria-selected": "false" },
+      [
+        el("span", { text: prettyStation(s.name) }),
+        country ? el("small", { text: country }) : null,
+      ],
+    );
     row.addEventListener("mousedown", (e) => {
       e.preventDefault();
       this.choose(s);
+      this.input.blur();
     });
     row.addEventListener("mouseenter", () => this.setActive(i));
     this.rows.push(row);
@@ -136,28 +156,26 @@ export class StationPicker {
 
   private setActive(i: number): void {
     this.active = i;
-    // Les intitulés de section sont des enfants du menu sans être des lignes :
-    // la surbrillance se règle sur les lignes, pas sur la position dans le DOM.
-    this.rows.forEach((row, j) => row.classList.toggle("active", j === i));
-    this.rows[i]?.scrollIntoView({ block: "nearest" });
+    this.rows.forEach((row, j) => row.setAttribute("aria-selected", String(j === i)));
+    const row = this.rows[i];
+    if (!row) return;
+    row.scrollIntoView({ block: "nearest" });
+    this.input.setAttribute("aria-activedescendant", row.id);
   }
 
-  /** Resolve free text on blur: exact match, else best prefix match, else nothing. */
+  /** À la sortie du champ : gare exacte, sinon première proposition, sinon celle d'avant. */
   private commitFree(): void {
+    if (this.selected) return;
     const raw = this.input.value.trim();
-    if (!raw) {
-      this.selected = null;
-      return;
-    }
-    if (this.selected && prettyStation(this.selected.name) === this.input.value) return;
-    const exact = this.repo.get(raw);
-    if (exact) {
-      this.choose(exact);
-      return;
-    }
-    const first = this.results[0];
-    if (first) this.choose(first);
-    else this.selected = null;
+    const match = raw ? (this.repo.get(raw) ?? this.repo.search(raw)[0]) : undefined;
+    if (match) this.choose(match);
+    else this.revert();
+  }
+
+  /** Renonce à la saisie : l'écran montre toujours les résultats de cette gare-là. */
+  private revert(): void {
+    this.selected = this.previous;
+    this.input.value = this.previous ? prettyStation(this.previous.name) : "";
   }
 
   private wire(): void {
@@ -165,28 +183,33 @@ export class StationPicker {
       this.selected = null;
       this.suggest();
     });
-    this.input.addEventListener("focus", () => this.suggest());
-    this.input.addEventListener("blur", () =>
-      setTimeout(() => {
-        this.commitFree();
-        this.menu.classList.add("hidden");
-      }, 120),
-    );
+    this.input.addEventListener("focus", () => {
+      // Tout est sélectionné : taper remplace la gare au lieu de s'y ajouter.
+      this.input.select();
+      this.suggest();
+    });
+    this.input.addEventListener("blur", () => {
+      this.commitFree();
+      this.close();
+    });
     this.input.addEventListener("keydown", (e) => {
-      if (this.menu.classList.contains("hidden")) return;
-      if (e.key === "ArrowDown") {
+      if (this.menu.hidden) {
+        if (e.key === "ArrowDown") this.suggest();
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        this.setActive(Math.min(this.active + 1, this.results.length - 1));
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        this.setActive(Math.max(this.active - 1, 0));
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        this.setActive(Math.max(0, Math.min(this.active + step, this.results.length - 1)));
       } else if (e.key === "Enter") {
         e.preventDefault();
         const s = this.results[this.active];
         if (s) this.choose(s);
         else this.commitFree();
+        this.close();
       } else if (e.key === "Escape") {
-        this.menu.classList.add("hidden");
+        this.revert();
+        this.close();
       }
     });
   }

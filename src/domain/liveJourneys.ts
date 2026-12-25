@@ -18,14 +18,22 @@ export interface LiveLimits {
   perRound?: number;
   /** Itinéraires confirmés à atteindre pour s'arrêter. Défaut : `maxResults` ou 12. */
   target?: number;
+  /** Rend `false` quand plus personne n'attend le résultat : on cesse d'interroger. */
+  alive?: () => boolean;
+  /** Places voulues dans chaque train. Défaut 1. */
+  minSeats?: number;
+  /** Vrai si la réponse d'un couple est déjà en mémoire : elle ne coûte rien au budget. */
+  known?: (originCode: string, destinationCode: string) => boolean;
 }
 
 export interface LiveResult {
   journeys: Journey[];
   /** Couples de gares interrogés. */
   checked: number;
-  /** Vrai si le résultat est entièrement vérifié (ni budget épuisé, ni relais tombé). */
+  /** Vrai si chaque couple utile a été vérifié (ni budget épuisé, ni appel en échec). */
   complete: boolean;
+  /** Vrai s'il existe d'autres trajets que ceux rendus. */
+  truncated: boolean;
   /** Vrai si toutes les vérifications ont échoué : le résultat ne vaut que l'open data. */
   failed: boolean;
 }
@@ -63,11 +71,16 @@ export async function planLiveJourneys(
   const target = limits.target ?? opts.maxResults ?? 12;
   const budget = limits.budget ?? 40;
   const perRound = limits.perRound ?? 8;
+  const alive = limits.alive ?? ((): boolean => true);
+  const minSeats = limits.minSeats ?? 1;
+  const known = limits.known ?? ((): boolean => false);
   const searchOpts = { ...opts, maxResults: Math.max(3 * target, 30) };
 
   /** Réponse de chaque couple vérifié : places par train, ou `null` si l'appel a échoué. */
   const results = new Map<string, Record<string, number> | null>();
   let attempted = 0;
+  /** Vrais appels au relais, seuls à compter au budget. */
+  let spent = 0;
   let succeeded = 0;
   /** Le relais ne répond à rien : inutile de continuer, on s'en tient à l'open data. */
   let abandoned = false;
@@ -78,16 +91,29 @@ export async function planLiveJourneys(
     const res = results.get(pairKey(t.originCode, t.destinationCode));
     if (res === undefined) return abandoned ? openData : "unknown";
     if (res === null) return openData;
-    return (res[t.trainNo] ?? 0) > 0 ? "yes" : "no";
+    return (res[t.trainNo] ?? 0) >= minSeats ? "yes" : "no";
   };
 
-  const finish = (journeys: Journey[], complete: boolean): LiveResult => {
-    const failed = attempted > 0 && succeeded === 0;
+  /**
+   * Le résultat, recalculé sur les seuls trains confirmés : un candidat jamais
+   * vérifié ne doit pas évincer un trajet sûr sous prétexte qu'il ferait mieux.
+   */
+  const finish = (exhausted: boolean, more = false): LiveResult => {
+    const sure = trains.flatMap((t) => {
+      if (statusOf(t) !== "yes") return [];
+      const seats =
+        t.originCode && t.destinationCode
+          ? results.get(pairKey(t.originCode, t.destinationCode))?.[t.trainNo]
+          : undefined;
+      return [{ ...t, hasMaxSeat: true, ...(seats !== undefined ? { seats } : {}) }];
+    });
+    const found = planJourneys(sure, from, to, searchOpts);
     return {
-      journeys: journeys.slice(0, target),
+      journeys: found.slice(0, target),
+      truncated: more || found.length > target,
       checked: attempted,
-      complete: complete && !failed,
-      failed,
+      complete: exhausted && succeeded === attempted,
+      failed: attempted > 0 && succeeded === 0,
     };
   };
 
@@ -96,6 +122,7 @@ export async function planLiveJourneys(
     let ok = 0;
     await Promise.all(
       batch.map(async ([o, d]) => {
+        if (!known(o, d)) spent += 1;
         const res = await verify(o, d).catch(() => null);
         results.set(pairKey(o, d), res);
         attempted += 1;
@@ -118,6 +145,7 @@ export async function planLiveJourneys(
   await check([...direct.values()].slice(0, Math.min(perRound, budget)));
 
   for (;;) {
+    if (!alive()) return finish(false);
     // Candidats : tout train que rien n'a écarté, présenté comme ouvert.
     const status = new Map<Train, Status>();
     const candidates: Train[] = [];
@@ -149,12 +177,15 @@ export async function planLiveJourneys(
       }
     }
 
-    if (confirmed.length >= target || !pending.length) return finish(confirmed, true);
-    const room = budget - attempted;
-    if (room <= 0) return finish(confirmed, false);
+    if (!pending.length) return finish(true);
+    if (confirmed.length >= target) return finish(true, true);
+    const free = pending.filter(([o, d]) => known(o, d));
+    const room = Math.max(budget - spent, 0);
+    if (!room && !free.length) return finish(false);
 
     // Les appels d'un tour partent ensemble : le relais les met lui-même en file.
-    const batch = pending.slice(0, Math.min(perRound, room));
+    const paid = pending.filter(([o, d]) => !known(o, d));
+    const batch = [...free, ...paid.slice(0, Math.min(perRound, room))];
     if ((await check(batch)) === 0 && succeeded === 0) abandoned = true;
   }
 }
@@ -166,12 +197,13 @@ export async function planLiveJourneys(
  * (une ville compte plusieurs gares), tous vérifiés ensemble. Même règle de
  * repli que {@link planLiveJourneys} : un train sans code, ou dont le couple n'a
  * pas pu être vérifié, est jugé d'après l'open data. `verified` compte les
- * couples réellement vérifiés ; à zéro, il n'y a rien de « direct » à afficher.
+ * couples réellement vérifiés sur les `pairs` de la journée ; à zéro, il n'y a
+ * rien de « direct » à afficher.
  */
 export async function confirmDay(
   trains: Train[],
   verify: Verifier,
-): Promise<{ trains: Train[]; verified: number }> {
+): Promise<{ trains: Train[]; verified: number; pairs: number }> {
   const pairs = new Map<string, [string, string]>();
   for (const t of trains) {
     if (t.originCode && t.destinationCode) {
@@ -196,5 +228,9 @@ export async function confirmDay(
       kept.push({ ...t, hasMaxSeat: true, seats: res[t.trainNo] });
     }
   }
-  return { trains: kept, verified: [...results.values()].filter((r) => r !== null).length };
+  return {
+    trains: kept,
+    verified: [...results.values()].filter((r) => r !== null).length,
+    pairs: pairs.size,
+  };
 }

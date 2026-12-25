@@ -1,5 +1,6 @@
 import { SNCF_CONNECT_SEARCH } from "@/config";
 import { parseISO } from "@/lib/dates";
+import { prettyStation } from "@/lib/text";
 
 /**
  * Lien de réservation vers SNCF Connect.
@@ -19,21 +20,17 @@ import { parseISO } from "@/lib/dates";
  */
 
 /**
- * Libellé de gare tel que la barre de recherche l'attend. Le dataset ouvert
- * écrit « PARIS (intramuros) », une notation qui n'existe que chez lui : la
- * parenthèse est retirée et le nom repasse en casse normale.
+ * Libellé de gare pour la barre de recherche : le nom officiel, sans ce qui
+ * n'appartient qu'à ce site (« toutes gares »). Le tiret entouré d'espaces
+ * sépare le départ de l'arrivée dans la phrase : il est retiré des noms
+ * (« Belfort - Montbéliard TGV »).
  */
 export function bookingStation(name: string): string {
-  const bare = name
+  return prettyStation(name)
     .replace(/\([^)]*\)/g, " ")
+    .replace(/ - /g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  // La limite de mot `\b` de JavaScript est ASCII : sur « besançon » elle voit
-  // une frontière autour du « ç » et rend « BesanÇOn ». On découpe donc sur les
-  // séparateurs réels plutôt que sur `\b`.
-  return bare
-    .toLowerCase()
-    .replace(/(^|[\s'-])(\p{Ll})/gu, (_, sep: string, c: string) => sep + c.toUpperCase());
 }
 
 /** `"2026-09-12"` → `"12/09/2026"`, la forme que le site accepte sans ambiguïté. */

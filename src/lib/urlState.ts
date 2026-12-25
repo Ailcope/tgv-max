@@ -59,3 +59,20 @@ export function sameHash(a: string, b: string): boolean {
   }
   return true;
 }
+
+/**
+ * Les anciens écrans, réunis depuis en trois. Un lien partagé avant la refonte
+ * doit ouvrir la même recherche, sur l'écran qui la porte aujourd'hui.
+ */
+const LEGACY: Record<string, (p: Record<string, string>) => HashState> = {
+  calendar: (params) => ({ id: "trajet", params }),
+  connections: (params) => ({ id: "trajet", params }),
+  destinations: (params) => ({ id: "explorer", params: { ...params, vue: "liste" } }),
+  map: (params) => ({ id: "explorer", params: { ...params, vue: "carte" } }),
+  heatmap: (params) => ({ id: "explorer", params: { ...params, vue: "mois" } }),
+  roundtrip: (params) => ({ id: "aller-retour", params }),
+};
+
+export function resolveLegacy(state: HashState): HashState {
+  return Object.hasOwn(LEGACY, state.id) ? LEGACY[state.id](state.params) : state;
+}

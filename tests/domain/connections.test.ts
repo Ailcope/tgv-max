@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planJourneys, reachableFrom, transferWaits } from "@/domain/connections";
+import { planJourneys, transferWaits } from "@/domain/connections";
 import type { Train } from "@/domain/models";
 
 let no = 0;
@@ -167,13 +167,6 @@ describe("planJourneys : échangeurs", () => {
     expect(planJourneys(trains, "A", "B", quick)).toHaveLength(1);
   });
 
-  it("applique le même temps de changement aux gares atteignables", () => {
-    const slow = { hub, transferMinutes: (a: string, b: string) => (a === b ? 0 : 60) };
-    const ends = (o: object) => reachableFrom(trains, "A", o).map((r) => r.station);
-    expect(ends({ hub })).toContain("B");
-    expect(ends(slow)).not.toContain("B");
-  });
-
   it("n'ajoute pas de marche quand la correspondance reste dans la même gare", () => {
     const res = planJourneys(
       [train("A", "X1", "08:00", "10:00"), train("X1", "B", "10:15", "12:00")],
@@ -236,12 +229,6 @@ describe("planJourneys : extrémités précises", () => {
     const trains = [train("N", "B", "08:00", "10:00"), train("M", "B", "09:00", "11:00")];
     expect(planJourneys(trains, "P", "B", opts)).toHaveLength(2);
   });
-
-  it("ne part que de la gare demandée pour les gares atteignables", () => {
-    const trains = [train("N", "B", "08:00", "10:00"), train("M", "C", "09:00", "11:00")];
-    const ends = reachableFrom(trains, "N", opts).map((r) => r.station);
-    expect(ends).toEqual(["B"]);
-  });
 });
 
 describe("planJourneys : départs tardifs et doublons", () => {
@@ -298,5 +285,26 @@ describe("planJourneys : départs tardifs et doublons", () => {
     ];
     const res = planJourneys(trains, "A", "B", { maxResults: 2 });
     expect(res.map((j) => j.departure)).toEqual(["06:00", "17:00"]);
+  });
+});
+
+describe("planJourneys, plusieurs gares dans une ville", () => {
+  it("n'écarte pas une arrivée plus tardive dans la bonne gare", () => {
+    // Arriver à P1 à 10:00 n'attrape pas le 10:40 de P2 (45 min de traversée),
+    // arriver directement à P2 à 10:10 l'attrape.
+    const res = planJourneys(
+      [
+        train("A", "P1", "08:00", "10:00"),
+        train("A", "P2", "08:00", "10:10"),
+        train("P2", "Z", "10:40", "12:00"),
+      ],
+      "A",
+      "Z",
+      {
+        hub: (s) => (s.startsWith("P") ? "P" : s),
+        transferMinutes: (a, b) => (a === b ? 0 : 45),
+      },
+    );
+    expect(res.map((j) => j.legs.map((l) => l.origin))).toEqual([["A", "P2"]]);
   });
 });

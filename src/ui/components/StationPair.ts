@@ -1,50 +1,45 @@
 import type { StationRepository } from "@/data/StationRepository";
-import { button, field } from "../dom";
+import { el, field } from "../dom";
 import { StationPicker } from "./StationPicker";
 
 export interface StationPairOptions {
-  fromValue?: string;
-  toValue?: string;
-  fromPlaceholder?: string;
-  toPlaceholder?: string;
   /** Appelée à chaque changement, quelle qu'en soit la cause. */
   onChange: () => void;
 }
 
-/**
- * Le couple départ / arrivée, avec son bouton d'inversion.
- *
- * Trois écrans posaient la même question, chacun avec ses deux sélecteurs, son
- * bouton et sa méthode `swap()` recopiée à l'identique, y compris le détour par
- * `clear()` avant de réaffecter les deux gares. Une correction sur la saisie
- * demandait donc trois corrections.
- *
- * Le composant rend ses éléments prêts à être posés dans un bandeau de
- * recherche, dans l'ordre attendu : départ, inversion, arrivée.
- */
+const SWAP_ICON =
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v15m0 0-4-4m4 4 4-4M16 20V5m0 0-4 4m4-4 4 4"/></svg>';
+
+/** Le couple départ / arrivée, avec son bouton d'inversion. */
 export class StationPair {
   readonly from: StationPicker;
   readonly to: StationPicker;
-  readonly nodes: HTMLElement[];
+  readonly element: HTMLElement;
 
   constructor(
     stations: StationRepository,
     private readonly opts: StationPairOptions,
   ) {
     this.from = new StationPicker(stations, {
-      placeholder: opts.fromPlaceholder ?? "ex. Paris",
-      value: opts.fromValue,
+      placeholder: "Gare de départ",
       onSelect: () => opts.onChange(),
     });
     this.to = new StationPicker(stations, {
-      placeholder: opts.toPlaceholder ?? "ex. Lyon",
-      value: opts.toValue,
+      placeholder: "Gare d'arrivée",
       onSelect: () => opts.onChange(),
     });
-    const swap = button("⇄", "swap", () => this.swap());
-    swap.title = "Inverser le départ et l'arrivée";
-    swap.setAttribute("aria-label", "Inverser le départ et l'arrivée");
-    this.nodes = [field("Départ", this.from.element), swap, field("Arrivée", this.to.element)];
+    this.element = el("div", { class: "pair" }, [
+      field("Départ", this.from.element),
+      field("Arrivée", this.to.element),
+      el("button", {
+        type: "button",
+        class: "swap",
+        title: "Inverser le départ et l'arrivée",
+        "aria-label": "Inverser le départ et l'arrivée",
+        html: SWAP_ICON,
+        onclick: () => this.swap(),
+      }),
+    ]);
   }
 
   get fromValue(): string | null {
@@ -55,18 +50,15 @@ export class StationPair {
     return this.to.value;
   }
 
-  /** Renseigne le couple sans prévenir personne (chargement d'un lien, palette). */
+  /** Renseigne le couple sans prévenir personne (chargement d'un lien). */
   set(from?: string, to?: string): void {
     if (from) this.from.set(from);
     if (to) this.to.set(to);
   }
 
   /**
-   * Échange les deux gares.
-   *
-   * Le passage par `clear()` n'est pas une précaution inutile : `set()` ne fait
-   * rien pour une gare inconnue du catalogue, et sans vidage préalable
-   * l'ancienne valeur resterait affichée.
+   * Échange les deux gares. Le passage par `clear()` compte : `set()` ne fait
+   * rien pour une valeur vide, et l'ancienne gare resterait affichée.
    */
   swap(): void {
     const a = this.from.value;

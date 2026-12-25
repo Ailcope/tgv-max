@@ -86,3 +86,11 @@ describe("planWeekends", () => {
     expect(planWeekends(out, back, from)).toHaveLength(0);
   });
 });
+
+describe("planDayTrips, trains de nuit", () => {
+  it("n'appelle pas « journée » un aller qui arrive le lendemain", () => {
+    const out = groupByDate([train("2026-07-01", "20:57", "06:46")]);
+    const back = groupByDate([train("2026-07-01", "20:00", "23:00", "B", "A")]);
+    expect(planDayTrips(out, back, 4 * 60)).toEqual([]);
+  });
+});

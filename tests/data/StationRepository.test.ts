@@ -149,3 +149,56 @@ describe("StationRepository : gares précises", () => {
     expect(r.transferMinutes("NOWHERE", "PARIS NORD")).toBe(WALK_MINUTES);
   });
 });
+
+describe("StationRepository : noms officiels", () => {
+  const real = new StationRepository();
+  const first = (term: string) => real.search(term)[0]?.name;
+
+  it("retrouve chaque gare par son nom brut et par son nom affiché", () => {
+    for (const s of real.all()) {
+      expect(real.get(s.name), s.name).toBe(s);
+      expect(real.get(s.label ?? ""), s.label).toBe(s);
+    }
+  });
+
+  it("garde les liens écrits avec les anciens noms", () => {
+    expect(real.get("CHAMPAGNE ARDENNE TGV")?.name).toBe("CHAMPAGNE ARDENNE TGV");
+    expect(real.get("Champagne Ardenne TGV")?.name).toBe("CHAMPAGNE ARDENNE TGV");
+  });
+
+  it.each(["saint jean de luz", "st-jean-de-luz", "Saint-Jean-de-Luz", "st jean de luz"])(
+    "traite saint et st comme équivalents : %s",
+    (term) => {
+      expect(first(term)).toBe("ST JEAN DE LUZ CIBOURE");
+    },
+  );
+
+  it.each([
+    ["saint jean", "BORDEAUX ST JEAN"],
+    ["st-jean", "BORDEAUX ST JEAN"],
+    ["bordeaux saint-jean", "BORDEAUX ST JEAN"],
+    ["charles de gaulle", "AEROPORT ROISSY CDG 2 TGV"],
+    ["cdg", "AEROPORT ROISSY CDG 2 TGV"],
+    ["roissy", "AEROPORT ROISSY CDG 2 TGV"],
+    ["gare du nord", "PARIS NORD"],
+    ["gare de l'est", "PARIS EST"],
+    ["gare de l’est", "PARIS EST"],
+    ["beziers", "BEZIERS"],
+    ["Béziers", "BEZIERS"],
+    ["aix en provence", "AIX EN PROVENCE TGV"],
+    ["champagne-ardenne", "CHAMPAGNE ARDENNE TGV"],
+  ])("search(%s) trouve %s", (term, name) => {
+    expect(real.search(term).map((s) => s.name)).toContain(name);
+  });
+
+  it("garde les préfixes courts", () => {
+    expect(real.search("stras").map((s) => s.name)).toContain("STRASBOURG");
+    expect(real.search("st").map((s) => s.name)).toContain("STRASBOURG");
+    expect(real.search("sain").map((s) => s.name)).toContain("ST MALO");
+  });
+
+  it("serves : une gare précise reste elle-même quand on la désigne par son nom affiché", () => {
+    expect(real.serves("Paris Gare du Nord", "PARIS NORD")).toBe(true);
+    expect(real.serves("Paris Gare du Nord", "PARIS EST")).toBe(false);
+  });
+});

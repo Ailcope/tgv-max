@@ -1,1936 +1,981 @@
-/* ============ TGV MAX Planner : feuille de style ============ */
-:root {
-  /* Thème « bleu nuit ferroviaire ». Variables historiquement nommées --violet*
-     conservées pour ne pas casser les références ; les valeurs sont bleu nuit. */
-  --violet: #1c3d63; /* couleur principale, bleu nuit */
-  --violet-d: #14213d; /* bleu nuit foncé (dégradés, survol) */
-  --violet-l: #e2e9f3; /* bleu très clair (sélections, badges) */
-  --pink: #e5007d; /* accent, rose SNCF */
-  --ink: #14202e;
-  --muted: #667089;
-  --line: #e2e7f0;
-  --bg: #f4f6fb;
-  --card: #ffffff;
-  --ok: #1a8a3f;
-  --ko: #d23b57;
-  --radius: 14px;
-  --shadow: 0 2px 10px rgba(20, 33, 61, 0.08);
-  --shadow-h: 0 6px 22px rgba(20, 33, 61, 0.16);
-  /* Dégradé de la barre supérieure, indépendant de --violet : elle reste
-     sombre dans les deux thèmes, c'est le fond de la page qui bascule. */
-  --top-a: #14213d;
-  --top-b: #1c3d63;
-  --top-c: #24507d;
-  /* Bandeau « données non temps réel » */
-  --warn-bg: #fff8e6;
-  --warn-line: #f2e4bd;
-  --warn-ink: #6b5200;
-  --warn-ink-strong: #5a3d00;
-  /* Échelle de chaleur, du vide au plein. Les paliers sont d'abord une échelle
-     de clarté : lus en niveaux de gris, ou par un œil qui distingue mal le
-     vert, ils restent ordonnés. La teinte n'ajoute que le confort. */
-  --heat-0: #fbfbfd;
-  --heat-1: #d9f2e0;
-  --heat-2: #a7e2b8;
-  --heat-3: #5cc47b;
-  --heat-4: #1a9d47;
-  --heat-ink-1: #2f8a4e;
-  --heat-ink-2: #1e6e3a;
-  --heat-ink-3: #12401f;
-  --heat-ink-4: #ffffff;
-  /* Hachures des jours hors fenêtre */
-  --hatch-a: #fafafa;
-  --hatch-b: #f0f0f0;
-  /* Fond de carte : voir la règle sur .leaflet-tile-pane. */
-  --map-filter: none;
-  color-scheme: light;
-  font-synthesis: none;
+/*
+ * TGV MAX Planner.
+ *
+ * Le parti pris tient en une chose : le tableau de gare. Bleu pour les départs,
+ * vert pour les arrivées, l'heure en jaune, comme sur les quais français. Tout le
+ * reste est neutre et se tait.
+ */
+
+@font-face {
+  font-family: "Nunito Sans";
+  src: url("/fonts/nunito-sans-latin.woff2") format("woff2");
+  font-weight: 200 1000;
+  font-display: swap;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Nunito Sans";
+  src: url("/fonts/nunito-sans-latin-ext.woff2") format("woff2");
+  font-weight: 200 1000;
+  font-display: swap;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF;
 }
 
-/* ---- Thème sombre ----
-   Deux entrées : le réglage du système, et le choix explicite du visiteur
-   (attribut `data-theme`, posé par `lib/theme.ts`). Le second l'emporte, d'où
-   le `:not([data-theme="light"])` sur la règle qui suit le système : sans lui,
-   « je veux ce site en clair » resterait sans effet sur une machine en sombre.
+/* ---------- Jetons ---------- */
 
-   Seules les variables changent. Les règles, elles, ne connaissent que les
-   variables : c'est ce qui évite d'écrire deux fois la feuille de style. */
+:root {
+  color-scheme: light;
+  --bg: #eceff4;
+  --surface: #ffffff;
+  --ink: #101c2e;
+  --muted: #55627a;
+  --line: #cbd3df;
+  --edge: #76849c; /* contour des champs : 3:1 au moins */
+  --accent: #1450b4;
+  --rail: #8c9ab0;
+  --alert: #a8231b;
+
+  --board: #143f82;
+  --board-alt: #103469;
+  --board-line: #2d5a9f;
+  --board-ink: #ffffff;
+  --board-soft: #c9d8f0;
+  --time: #ffd23f;
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --violet: #4f86c6;
-    --violet-d: #2b5f96;
-    --violet-l: #1b2c44;
-    --pink: #ff4fa3;
-    --ink: #e6ecf7;
-    --muted: #93a1bd;
-    --line: #26324a;
-    --bg: #0e1522;
-    --card: #161f30;
-    --ok: #4cc97a;
-    --ko: #ff6b81;
-    --shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
-    --shadow-h: 0 6px 22px rgba(0, 0, 0, 0.62);
-    --top-a: #0b1220;
-    --top-b: #14213d;
-    --top-c: #1b3a5f;
-    --warn-bg: #2a2312;
-    --warn-line: #4a3d1b;
-    --warn-ink: #e8d6a4;
-    --warn-ink-strong: #f6e9c4;
-    --heat-0: #131c2b;
-    --heat-1: #14382a;
-    --heat-2: #1a5a3c;
-    --heat-3: #237d51;
-    --heat-4: #31a76a;
-    --heat-ink-1: #79d3a1;
-    --heat-ink-2: #a8e7c2;
-    --heat-ink-3: #e2f8ec;
-    --heat-ink-4: #06220f;
-    --hatch-a: #131b28;
-    --hatch-b: #0f1723;
-    --map-filter: invert(1) hue-rotate(180deg) saturate(0.3) brightness(0.9) contrast(0.95);
+    --bg: #111a28;
+    --surface: #1a2537;
+    --ink: #e9eff8;
+    --muted: #a0aec4;
+    --line: #34435b;
+    --edge: #66789a;
+    --accent: #8db8ff;
+    --rail: #5c6d88;
+    --alert: #ff9d94;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --violet: #4f86c6;
-  --violet-d: #2b5f96;
-  --violet-l: #1b2c44;
-  --pink: #ff4fa3;
-  --ink: #e6ecf7;
-  --muted: #93a1bd;
-  --line: #26324a;
-  --bg: #0e1522;
-  --card: #161f30;
-  --ok: #4cc97a;
-  --ko: #ff6b81;
-  --shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
-  --shadow-h: 0 6px 22px rgba(0, 0, 0, 0.62);
-  --top-a: #0b1220;
-  --top-b: #14213d;
-  --top-c: #1b3a5f;
-  --warn-bg: #2a2312;
-  --warn-line: #4a3d1b;
-  --warn-ink: #e8d6a4;
-  --warn-ink-strong: #f6e9c4;
-  --heat-0: #131c2b;
-  --heat-1: #14382a;
-  --heat-2: #1a5a3c;
-  --heat-3: #237d51;
-  --heat-4: #31a76a;
-  --heat-ink-1: #79d3a1;
-  --heat-ink-2: #a8e7c2;
-  --heat-ink-3: #e2f8ec;
-  --heat-ink-4: #06220f;
-  --hatch-a: #131b28;
-  --hatch-b: #0f1723;
-  --map-filter: invert(1) hue-rotate(180deg) saturate(0.3) brightness(0.9) contrast(0.95);
+  --bg: #111a28;
+  --surface: #1a2537;
+  --ink: #e9eff8;
+  --muted: #a0aec4;
+  --line: #34435b;
+  --edge: #66789a;
+  --accent: #8db8ff;
+  --rail: #5c6d88;
+  --alert: #ff9d94;
 }
-* {
+
+/* ---------- Base ---------- */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
-html,
+[hidden] {
+  display: none !important;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+}
 body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    400 1rem/1.5 "Nunito Sans",
+    system-ui,
+    sans-serif;
+}
+h1,
+h2,
+h3,
+p,
+ul,
+ol {
   margin: 0;
   padding: 0;
 }
-body {
-  font-family:
-    "Inter",
-    "Segoe UI",
-    system-ui,
-    -apple-system,
-    Roboto,
-    Helvetica,
-    Arial,
-    sans-serif;
-  color: var(--ink);
-  background: var(--bg);
-  -webkit-font-smoothing: antialiased;
+ul,
+ol {
+  list-style: none;
 }
 a {
-  color: var(--violet-d);
+  color: var(--accent);
 }
-
-/* ---- Barre supérieure ---- */
-.topbar {
-  background: linear-gradient(120deg, var(--top-a), var(--top-b) 55%, var(--top-c));
-  color: #fff;
-  padding: 18px 22px 0;
-  box-shadow: 0 4px 20px rgba(60, 20, 120, 0.25);
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  max-width: 1100px;
-  margin: 0 auto;
-}
-.logo {
-  font-size: 40px;
-  line-height: 1;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25));
-}
-.brand h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 800;
-  letter-spacing: -0.5px;
-}
-.brand h1 .max {
-  background: var(--pink);
-  color: #fff;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-style: italic;
-  box-shadow: 0 2px 6px rgba(229, 0, 125, 0.4);
-}
-.tagline {
-  margin: 3px 0 0;
-  font-size: 13.5px;
-  opacity: 0.9;
-}
-
-/* Une seule ligne, toujours. Six onglets accompagnés de leur sous-titre ne
-   tiennent pas dans les 1100 px de la page : ils passaient à la ligne, et le
-   dernier se retrouvait tout seul sous les autres. Ils se serrent donc d'abord,
-   quitte à tronquer le sous-titre, et la barre défile horizontalement plutôt
-   que de casser la ligne quand il n'y a vraiment plus la place. */
-.tabs {
-  display: flex;
-  gap: 6px;
-  max-width: 1100px;
-  margin: 16px auto 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none; /* la barre se défile au doigt ou à la molette */
-}
-.tabs::-webkit-scrollbar {
-  display: none;
-}
-.tab {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 0;
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-  padding: 9px 13px;
-  border-radius: 12px 12px 0 0;
-  transition: background 0.15s;
+button,
+input,
+select {
   font: inherit;
-  flex: 0 1 auto;
-  min-width: 0;
-  scroll-snap-align: start;
+  color: inherit;
 }
-.tab:hover {
-  background: rgba(255, 255, 255, 0.22);
+button {
+  cursor: pointer;
 }
-.tab.active {
-  background: var(--bg);
-  color: var(--ink);
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }
-.tab-emoji {
-  font-size: 20px;
-  flex: 0 0 auto;
-}
-.tab-txt {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
-  text-align: left;
-  min-width: 0; /* sans quoi le texte refuse de se serrer et déborde */
-}
-.tab-txt b,
-.tab-txt small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tab-txt b {
-  font-size: 14px;
-}
-.tab-txt small {
-  font-size: 10.5px;
-  opacity: 0.75;
-}
-.tab.active .tab-txt small {
-  color: var(--muted);
-}
-
-/* ---- Conteneur ---- */
-/* Bandeau de fraîcheur des données (données non temps réel) */
-.freshness {
-  background: var(--warn-bg);
-  border-bottom: 1px solid var(--warn-line);
-  color: var(--warn-ink);
-  font-size: 12.5px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 22px;
-  text-align: center;
-}
-.freshness:empty {
-  display: none;
-}
-.freshness b {
-  color: var(--warn-ink-strong);
-}
-.fr-ico {
-  font-size: 14px;
-  flex: 0 0 auto;
-}
-
 .wrap {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 22px;
-}
-.panel {
-  display: none;
-}
-.panel.active {
-  display: block;
-  animation: fade 0.2s ease;
-}
-@keyframes fade {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 2rem);
 }
 
-/* ---- Contrôles ---- */
-.controls {
+.link {
+  border: 0;
+  background: none;
+  padding: 0.25rem 0;
+  color: var(--accent);
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.chip {
+  min-height: 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 0.375rem 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: left;
+}
+.chip:hover {
+  border-color: var(--accent);
+}
+.chips {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 12px;
-  background: var(--card);
-  padding: 16px;
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  border: 1px solid var(--line);
-}
-.f {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  flex: 1 1 190px;
-  min-width: 150px;
-}
-.f-lab {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.date-input,
-.sel {
-  font: inherit;
-  padding: 10px 11px;
-  border: 1.5px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--ink);
-  height: 42px;
-}
-.date-input:focus,
-.sel:focus {
-  outline: none;
-  border-color: var(--violet);
-}
-.btn-primary {
-  font: inherit;
-  font-weight: 700;
-  color: #fff;
-  cursor: pointer;
-  background: var(--violet);
-  border: 0;
-  padding: 0 20px;
-  height: 42px;
-  border-radius: 10px;
-  box-shadow: 0 3px 10px rgba(20, 33, 61, 0.28);
-  transition:
-    transform 0.1s,
-    background 0.15s;
-  flex: 0 0 auto;
-}
-.btn-primary:hover {
-  background: var(--violet-d);
-}
-.btn-primary:active {
-  transform: translateY(1px);
-}
-.swap {
-  align-self: flex-end;
-  height: 42px;
-  width: 42px;
-  flex: 0 0 auto;
-  font-size: 18px;
-  cursor: pointer;
-  border: 1.5px solid var(--line);
-  background: var(--card);
-  border-radius: 10px;
-  color: var(--violet);
-}
-.swap:hover {
-  background: var(--violet-l);
+  gap: 0.5rem;
 }
 
-/* ---- Sélecteur de gare ---- */
-.picker {
+/* ---------- En-tête ---------- */
+
+.top {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.top-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 2.5rem;
+}
+.brand {
+  padding-block: 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 900;
+  line-height: 1.2;
+}
+.brand a {
+  color: inherit;
+  text-decoration: none;
+}
+.nav {
+  display: flex;
+  gap: 1.75rem;
+}
+.nav a {
+  display: block;
+  padding-block: 0.875rem;
+  border-bottom: 4px solid transparent;
+  color: var(--muted);
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+.nav a:hover {
+  color: var(--ink);
+}
+.nav a[aria-current] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+/* ---------- Écrans ---------- */
+
+.view {
+  display: grid;
+  gap: 1.25rem;
+  padding-block: 1.25rem 2.5rem;
+}
+.side,
+.main {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+  min-width: 0;
+}
+
+/* ---------- Saisie ---------- */
+
+.f {
+  display: block;
+  min-width: 0;
+}
+.f-lab {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+select,
+input[type="date"] {
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: 0.25rem;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 0.5rem 0.625rem;
+}
+.search {
+  display: grid;
+  gap: 0.75rem;
+}
+.pair,
+.search > .f {
   position: relative;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.pair .f,
+.search > .f {
+  padding: 0.625rem 0.875rem 0.5rem;
+}
+.pair .f {
+  padding-right: 4rem;
+}
+.pair .f + .f {
+  border-top: 1px solid var(--line);
+}
+.pair:focus-within,
+.search > .f:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+/* Deux champs dans un même cadre : le libellé dit lequel est actif. */
+.pair .f:focus-within .f-lab,
+.search > .f:focus-within .f-lab {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.swap {
+  position: absolute;
+  top: 50%;
+  right: 0.75rem;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  translate: 0 -50%;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+}
+.swap:hover {
+  border-color: var(--accent);
+}
+.picker {
+  position: static;
 }
 .picker-input {
   width: 100%;
-  font: inherit;
-  padding: 10px 11px;
-  height: 42px;
-  border: 1.5px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
+  border: 0;
+  background: none;
+  padding: 0.125rem 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+.picker-input::placeholder {
+  color: var(--muted);
+  font-weight: 400;
+  opacity: 1;
 }
 .picker-input:focus {
-  outline: none;
-  border-color: var(--violet);
-  box-shadow: 0 0 0 3px var(--violet-l);
+  outline: 0;
 }
 .picker-menu {
   position: absolute;
-  z-index: 50;
-  top: 46px;
-  left: 0;
-  right: 0;
-  max-height: 300px;
+  z-index: 1100;
+  right: -1px;
+  left: -1px;
+  max-height: min(20rem, 50vh);
+  margin-top: 0.5rem;
   overflow-y: auto;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow-h);
-  padding: 5px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgb(16 28 46 / 0.22);
 }
-.picker-menu.hidden {
-  display: none;
+.picker-head,
+.picker-none {
+  padding: 0.75rem 0.875rem 0.25rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.picker-none {
+  padding-block: 0.875rem;
 }
 .picker-opt {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  gap: 1rem;
+  padding: 0.625rem 0.875rem;
   cursor: pointer;
-  font-size: 14px;
 }
-.picker-opt.active {
-  background: var(--violet-l);
-}
-.po-flag {
-  opacity: 0.8;
-}
-
-/* ---- Puces (chips) ---- */
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 14px 0 0;
-}
-.chip {
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  padding: 7px 13px;
-  border-radius: 999px;
-  border: 1.5px solid var(--line);
-  background: var(--card);
-  color: var(--ink);
-  transition: all 0.12s;
-}
-.chip:hover {
-  border-color: var(--violet);
-  color: var(--violet-d);
-}
-.chip-accent {
-  border-color: var(--pink);
-  color: var(--pink);
-  font-weight: 600;
-}
-.chip-accent:hover {
-  background: var(--pink);
-  color: #fff;
-}
-
-/* ---- Résumé ---- */
-.summary {
-  margin: 18px 0 6px;
-}
-.sum-line {
-  font-size: 15px;
-  color: var(--ink);
-}
-.sum-line .ok {
-  color: var(--ok);
-  font-weight: 700;
-}
-.sum-line .ko {
-  color: var(--ko);
-  font-weight: 700;
-}
-.hint {
-  color: var(--muted);
-  font-size: 13px;
-  margin: 6px 0;
-}
-
-/* ---- Légende ---- */
-.legend {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin: 6px 0 12px;
-  font-size: 12px;
+.picker-opt small {
   color: var(--muted);
 }
-.lg-item {
+.picker-opt[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--surface);
+}
+.picker-opt[aria-selected="true"] small {
+  color: inherit;
+}
+.saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.date-row,
+.ranges {
+  display: grid;
+  gap: 0.625rem;
+}
+.ranges {
+  grid-template-columns: 1fr 1fr;
+}
+.segmented {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 3px;
+}
+.segmented button {
+  flex: 1;
+  min-height: 2.5rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  padding: 0.25rem 0.5rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--surface);
+}
+.filters summary {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 0.5rem;
+  padding-block: 0.375rem;
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
 }
-.lg-sw {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  display: inline-block;
-  border: 1px solid rgba(0, 0, 0, 0.06);
+.filters-count {
+  min-width: 1.375rem;
+  border-radius: 999px;
+  background: var(--accent);
+  padding-inline: 0.375rem;
+  color: var(--surface);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  text-align: center;
+}
+.filters-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+  padding-block: 0.5rem 0.25rem;
 }
 
-/* ---- Calendrier / heatmap ---- */
-.cal {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 14px;
-  box-shadow: var(--shadow);
-}
-.cal-head {
-  display: grid;
-  /* `minmax(0, 1fr)` et non `1fr` : sans cela une colonne refuse de descendre
-     sous la largeur de son contenu, et sur un téléphone les sept colonnes
-     élargissent la page entière au lieu de se serrer. */
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.cal-head span {
-  text-align: center;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--muted);
-  text-transform: uppercase;
-}
+/* ---------- Calendrier ---------- */
+
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
-}
-.cell {
-  position: relative;
-  aspect-ratio: 1 / 0.82;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 54px;
-}
-.cell.out {
-  opacity: 0.32;
-  background: repeating-linear-gradient(
-    45deg,
-    var(--hatch-a),
-    var(--hatch-a) 6px,
-    var(--hatch-b) 6px,
-    var(--hatch-b) 12px
-  );
-}
-.cell.has {
-  cursor: pointer;
-  transition:
-    transform 0.1s,
-    box-shadow 0.1s;
-}
-.cell.has:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-h);
-  z-index: 2;
-}
-.cell.selected {
-  outline: 3px solid var(--violet);
-  outline-offset: 1px;
-}
-.cell-num {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ink);
-}
-.cell-mon {
-  position: absolute;
-  top: 5px;
-  right: 7px;
-  font-size: 9px;
-  font-weight: 700;
-  color: var(--violet);
-  text-transform: uppercase;
-}
-.cell-n {
-  align-self: flex-end;
-  font-size: 13px;
-  font-weight: 800;
-}
-/* niveaux de chaleur (partagés avec la légende) */
-.lvl0 {
-  background: var(--heat-0);
-}
-.lvl1 {
-  background: var(--heat-1);
-}
-.lvl1 .cell-n {
-  color: var(--heat-ink-1);
-}
-.lvl2 {
-  background: var(--heat-2);
-}
-.lvl2 .cell-n {
-  color: var(--heat-ink-2);
-}
-.lvl3 {
-  background: var(--heat-3);
-}
-.lvl3 .cell-n {
-  color: var(--heat-ink-3);
-}
-.lvl4 {
-  background: var(--heat-4);
-}
-.lvl4 .cell-n,
-.lvl4 .cell-num {
-  color: var(--heat-ink-4);
-}
-.lvl4 .cell-mon {
-  color: var(--heat-ink-4);
-  opacity: 0.85;
-}
-
-/* ---- Détail / liste de trains ---- */
-.detail {
-  margin-top: 18px;
-}
-.detail-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.detail-head h3 {
-  margin: 0;
-  font-size: 17px;
-}
-.detail-sub {
-  color: var(--muted);
-  font-size: 13px;
-}
-.train-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.train {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 11px 14px;
-  box-shadow: var(--shadow);
-}
-.train-full {
-  opacity: 0.55;
-}
-.t-time {
-  font-size: 15px;
-}
-.t-time .arrow {
-  color: var(--muted);
-}
-.t-dur {
-  font-size: 13px;
-  color: var(--muted);
-  background: var(--bg);
-  padding: 2px 8px;
-  border-radius: 6px;
-}
-.t-no {
-  font-size: 12px;
-  color: var(--muted);
-  margin-left: auto;
-}
-.t-od {
-  font-weight: 600;
-}
-.t-full {
-  font-size: 11px;
-  color: var(--ko);
-  font-weight: 700;
-}
-
-/* Badges d'axe */
-.axe {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: #eee;
-  color: #555;
-}
-.axe-se {
-  background: #ffe6cc;
-  color: #a35200;
-}
-.axe-atl {
-  background: #d7ecff;
-  color: #0b5aa5;
-}
-.axe-nord {
-  background: #ffd9e2;
-  color: #b01843;
-}
-.axe-est {
-  background: #e3dcff;
-  color: #4c2ba8;
-}
-.axe-ouigo {
-  background: #d9f7f3;
-  color: #0a7d70;
-}
-
-.btn-reserve {
-  display: inline-block;
-  text-decoration: none;
-  font-weight: 700;
-  font-size: 13px;
-  background: var(--pink);
-  color: #fff;
-  padding: 8px 15px;
-  border-radius: 9px;
-  box-shadow: 0 3px 10px rgba(229, 0, 125, 0.3);
-}
-.btn-reserve:hover {
-  filter: brightness(1.06);
-}
-
-/* ---- Où partir ? : grille de destinations ---- */
-.dest-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 12px;
-  margin-top: 8px;
-}
-.dest-card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  overflow: hidden;
-  transition: box-shadow 0.12s;
-}
-.dest-card:hover {
-  box-shadow: var(--shadow-h);
-}
-.dest-card.open {
-  border-color: var(--violet);
-}
-.dc-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 13px 15px;
-  cursor: pointer;
-}
-.dc-title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-.dc-name {
-  font-weight: 700;
-  font-size: 15px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.dc-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  flex: 0 0 auto;
-}
-.dc-badge {
-  background: var(--violet-l);
-  color: var(--violet-d);
-  font-weight: 700;
-  font-size: 12px;
-  padding: 2px 9px;
-  border-radius: 999px;
-}
-.dc-dur {
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.dc-freq {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.dc-body {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 0 15px 14px;
-}
-.dc-body.hidden {
-  display: none;
-}
-.dc-body .train {
-  box-shadow: none;
-  background: var(--bg);
-}
-.flash {
-  animation: flash 1.4s ease;
-}
-@keyframes flash {
-  0%,
-  100% {
-    box-shadow: var(--shadow);
-  }
-  30% {
-    box-shadow: 0 0 0 4px var(--pink);
-  }
-}
-
-/* ---- Carte ---- */
-.map-wrap {
-  margin-top: 12px;
-}
-.map {
-  height: 560px;
-  width: 100%;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  z-index: 1;
-}
-.map.map-sm {
-  height: 320px;
-}
-.map-pin {
-  background: none;
-  border: none;
-}
-.opin {
-  font-size: 26px;
-  line-height: 1;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
-}
-.opin.dpin {
-  font-size: 24px;
-}
-/* Le fond de carte est une image : aucune variable ne peut le retinter. En
-   thème sombre on inverse la teinte des tuiles, procédé habituel pour obtenir
-   un fond nocturne à partir d'un fond clair. Seules les tuiles sont touchées :
-   le réseau ferré est un calque vectoriel et garde ses couleurs de vitesse,
-   les marqueurs et les infobulles vivent dans d'autres calques. */
-.leaflet-tile-pane {
-  filter: var(--map-filter);
-}
-
-/* Légende du réseau ferré (couleur = vitesse) */
-.rail-legend {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 10px;
-  box-shadow: var(--shadow);
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--ink);
-}
-.rail-legend b {
-  display: block;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  color: var(--muted);
-  margin-bottom: 4px;
-}
-.rail-legend span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.rail-legend i {
-  width: 18px;
-  height: 3px;
-  border-radius: 2px;
-  flex: 0 0 auto;
-}
-/* Le reste de l'habillage Leaflet est écrit en dur dans sa feuille de style :
-   blanc, texte noir. Sur une carte devenue sombre, ces boîtes ressortaient
-   comme des trous de lumière, et le texte du site, lui, était devenu clair.
-   On les repasse donc sur les mêmes variables que le reste du site. */
-.leaflet-control-layers,
-.leaflet-bar a,
-.leaflet-popup-content-wrapper,
-.leaflet-popup-tip,
-.leaflet-control-attribution {
-  background: var(--card);
-  color: var(--ink);
-}
-.leaflet-control-layers,
-.leaflet-popup-content-wrapper {
-  border: 1px solid var(--line);
-}
-.leaflet-control-layers {
-  border-radius: 8px !important;
-  box-shadow: var(--shadow) !important;
-}
-.leaflet-bar a,
-.leaflet-bar a:hover {
-  border-bottom-color: var(--line);
-}
-.leaflet-bar a:hover {
-  background: var(--bg);
-}
-.leaflet-control-attribution a {
-  color: var(--violet);
-}
-.pop {
-  font-size: 13px;
-  line-height: 1.5;
-}
-.pop a {
-  font-weight: 700;
-}
-
-/* ---- Aller-retour ---- */
-.rt-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 8px;
-}
-.rt-card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  padding: 14px 16px;
-}
-.rt-date {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 10px;
-  font-size: 15.5px;
-}
-.rt-stay {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ok);
-  background: #e5f6ea;
-  padding: 2px 9px;
-  border-radius: 999px;
-}
-.rt-legs {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.rt-leg {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 9px 12px;
-  background: var(--bg);
-  border-radius: 10px;
-}
-.rt-tag {
-  font-size: 11px;
-  font-weight: 800;
-  text-transform: uppercase;
-  color: #fff;
-  background: var(--violet);
-  padding: 3px 9px;
-  border-radius: 6px;
-}
-.rt-tag.tag-ret {
-  background: var(--pink);
-}
-.rt-od {
-  font-weight: 600;
-  font-size: 14px;
-}
-.rt-time {
-  font-size: 14px;
-}
-.rt-time .arrow {
-  color: var(--muted);
-}
-/* week-end : trains détaillés */
-.wk-group {
-  margin-bottom: 10px;
-}
-.wk-lab {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 6px 0 7px;
-}
-.wk-group .train {
-  background: var(--bg);
-  box-shadow: none;
-  margin-bottom: 6px;
-  padding: 9px 12px;
-}
-.wk-day {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--violet-d);
-  background: var(--violet-l);
-  padding: 3px 9px;
-  border-radius: 6px;
-  min-width: 54px;
-  text-align: center;
-}
-
-/* ---- États ---- */
-.state {
-  text-align: center;
-  padding: 42px 20px;
-  color: var(--muted);
-}
-.state-emoji {
-  font-size: 34px;
-  margin-bottom: 8px;
-}
-.state p {
-  margin: 6px 0 0;
-}
-.spinner {
-  width: 34px;
-  height: 34px;
-  margin: 0 auto 4px;
-  border-radius: 50%;
-  border: 3.5px solid var(--violet-l);
-  border-top-color: var(--violet);
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* ---- Bouton de soutien (Ko-fi) ---- */
-/* Bascule de thème : même habillage que les deux autres boutons de la barre,
-   c'est le libellé qui change et qui dit l'état courant. */
-.btn-theme {
-  align-self: center;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  padding: 8px 12px;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.15s;
-}
-.btn-theme:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
-.btn-kofi {
-  align-self: center;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
-  color: #fff;
-  text-decoration: none;
-  font-size: 13px;
-  font-weight: 700;
-  padding: 8px 14px;
-  border-radius: 999px;
-  white-space: nowrap;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-.btn-kofi:hover {
-  background: var(--pink);
-  border-color: var(--pink);
-}
-.support-line {
-  margin-top: 18px;
-  font-size: 13.5px;
-  color: var(--muted);
-}
-.support-line a {
-  font-weight: 700;
-}
-
-/* Modale de don (panneau Ko-fi intégré) */
-.kofi-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(20, 33, 61, 0.55);
-  backdrop-filter: blur(2px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 2000;
-  animation: fade 0.15s ease;
-}
-.kofi-overlay.hidden {
-  display: none;
-}
-.kofi-modal {
-  position: relative;
-  background: #f9f9f9;
-  border-radius: 16px;
-  width: min(400px, 94vw);
-  box-shadow: 0 18px 60px rgba(10, 18, 40, 0.45);
-  overflow: hidden;
-}
-.kofi-close {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(20, 33, 61, 0.65);
-  color: #fff;
-  font-size: 14px;
-  cursor: pointer;
-}
-.kofi-close:hover {
-  background: var(--pink);
-}
-.kofi-frame-host iframe {
-  display: block;
-  border: none;
-  width: 100%;
-  height: min(640px, 76vh);
-  background: #f9f9f9;
-}
-.kofi-fallback {
-  margin: 0;
-  padding: 8px 12px 10px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-/* ---- Bouton recherche rapide (topbar) ---- */
-.btn-search,
-.btn-share {
-  align-self: center;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-/* La recherche est ce qui pousse le groupe de boutons à droite ; « Partager »
-   se range juste après elle. */
-.btn-search {
-  margin-left: auto;
-}
-.btn-share {
-  margin-left: 10px;
-}
-.btn-search:hover,
-.btn-share:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
-.btn-search kbd {
-  font-family: inherit;
-  font-size: 11px;
-  background: rgba(255, 255, 255, 0.18);
-  border-radius: 5px;
-  padding: 1px 5px;
-}
-.btn-share + .btn-kofi {
-  margin-left: 10px;
-}
-
-/* ---- Palette de commandes (⌘K) ---- */
-.cp-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(20, 33, 61, 0.55);
-  backdrop-filter: blur(2px);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 12vh;
-  z-index: 2000;
-  animation: fade 0.12s ease;
-}
-.cp-overlay.hidden {
-  display: none;
-}
-.cp-box {
-  background: var(--card);
-  border-radius: 14px;
-  width: min(520px, 94vw);
-  box-shadow: 0 18px 60px rgba(10, 18, 40, 0.45);
-  overflow: hidden;
-  padding: 10px;
-}
-.cp-crumb:not(:empty) {
-  padding: 2px 4px 8px;
-}
-.cp-tag {
-  display: inline-block;
-  background: var(--violet-l);
-  color: var(--violet-d);
-  font-size: 12px;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 999px;
-}
-.cp-input {
-  width: 100%;
-  font: inherit;
-  font-size: 16px;
-  padding: 11px 12px;
-  border: 1.5px solid var(--line);
-  border-radius: 10px;
-}
-.cp-input:focus {
-  outline: none;
-  border-color: var(--violet);
-}
-.cp-list {
-  max-height: 320px;
-  overflow-y: auto;
-  margin-top: 6px;
-}
-.cp-opt {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 9px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 14.5px;
-}
-.cp-opt.active {
-  background: var(--violet-l);
-}
-.cp-help {
-  margin: 8px 4px 2px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-/* ---- Itinéraires avec correspondances ---- */
-.jy-total {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--violet-d);
-  background: var(--violet-l);
-  padding: 2px 9px;
-  border-radius: 999px;
-}
-.jy-transfers {
-  font-size: 12px;
-  font-weight: 700;
-  color: #8a5a00;
-  background: #fdeecd;
-  padding: 2px 9px;
-  border-radius: 999px;
-}
-.jy-transfers.jy-direct {
-  color: var(--ok);
-  background: #e5f6ea;
-}
-.jy-wait {
-  font-size: 12px;
-  color: var(--muted);
-  padding: 1px 12px;
-  border-left: 3px dotted var(--line);
-  margin-left: 14px;
-}
-/* Une correspondance qui change de gare se marche : le trait plein la
-   distingue de l'attente sur le même quai, qui elle ne demande rien. */
-.jy-wait-walk {
-  color: var(--ink);
-  border-left-style: solid;
-  border-left-color: var(--pink);
-}
-
-/* Trains de nuit + arrivée le lendemain */
-.axe-nuit {
-  background: #1c2352;
-  color: #cdd6ff;
-}
-.t-j1 {
-  font-size: 10.5px;
-  font-weight: 800;
-  color: #fff;
-  background: #1c2352;
-  padding: 2px 6px;
-  border-radius: 5px;
-  vertical-align: middle;
-}
-
-/* ---- Section statique « à propos / FAQ » (indexable, voir index.html) ---- */
-.about {
-  margin-top: 26px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
-  color: var(--ink);
-  font-size: 14.5px;
-  line-height: 1.65;
-}
-.about h2 {
-  font-size: 18px;
-  margin: 22px 0 10px;
-}
-.about p,
-.about ul {
-  margin: 8px 0;
-  max-width: 78ch;
-}
-.about ul {
-  padding-left: 22px;
-}
-.about li {
-  margin: 4px 0;
-}
-.about details {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 14px;
-  margin: 8px 0;
-  box-shadow: var(--shadow);
-}
-.about summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.about details[open] summary {
-  color: var(--violet-d);
-}
-.about details p {
-  margin: 8px 0 2px;
-  color: var(--muted);
-}
-
-/* ---- Pied de page ---- */
-.foot {
-  max-width: 1100px;
-  margin: 20px auto 0;
-  padding: 20px 22px 34px;
-  color: var(--muted);
-  font-size: 12.5px;
-  border-top: 1px solid var(--line);
-}
-.foot p {
-  margin: 4px 0;
-}
-.foot-sub {
-  opacity: 0.8;
-}
-
-/* ---- Responsive ---- */
-/* Le site se consulte debout sur un quai, sur un écran de téléphone : ce qui
-   suit vise cet usage, pas une fenêtre réduite sur un ordinateur. */
-@media (max-width: 900px) {
-  /* Sous cette largeur le sous-titre se réduirait à deux mots suivis de points
-     de suspension : autant le retirer et garder six onglets lisibles. */
-  .tab-txt small {
-    display: none;
-  }
-  /* Une fois le sous-titre retiré, c'est l'intitulé lui-même qui serait tronqué
-     s'il continuait de se serrer. Les onglets gardent donc leur largeur et la
-     barre défile : « Correspondances » vaut mieux que « Co… ». */
-  .tab {
-    flex: 0 0 auto;
-  }
-  .topbar {
-    padding: 14px 16px 0;
-  }
-  .wrap {
-    padding: 16px;
-  }
-  .about,
-  .foot {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-}
-@media (max-width: 640px) {
-  .topbar {
-    position: relative;
-  }
-  .btn-search {
-    display: none; /* raccourci clavier : sans objet sur mobile */
-  }
-  .btn-kofi {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-  /* La barre de titre doit pouvoir se replier plutôt que d'élargir la page :
-     un débordement horizontal ici décale tout le reste du site. */
-  .brand {
-    padding-right: 92px;
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-  .brand > div {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .brand h1 {
-    font-size: 20px;
-  }
-  /* Le bouton Ko-fi passe en absolu : la bascule de thème devient le dernier
-     élément du flux, et se cale donc à droite du titre. */
-  .btn-theme {
-    margin-left: auto;
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-  .tab-txt small {
-    display: none;
-  }
-  .controls {
-    padding: 13px;
-  }
-  .f {
-    flex-basis: 100%;
-  }
-  .btn-primary,
-  .swap {
-    flex: 1 1 auto;
-  }
-  .cal-grid {
-    gap: 5px;
-  }
-  .cell {
-    min-height: 46px;
-    padding: 4px;
-  }
-  .cell-n {
-    font-size: 12px;
-  }
-  .map {
-    height: 420px;
-  }
-  .t-no {
-    margin-left: 0;
-  }
-  .tagline {
-    font-size: 12.5px;
-  }
-  .tabs {
-    margin-top: 12px;
-  }
-  .freshness {
-    text-align: left;
-    padding: 8px 14px;
-    font-size: 12px;
-  }
-  /* Une ligne de train tient sur deux lignes plutôt que sur cinq colonnes
-     écrasées : l'horaire et la durée d'abord, le reste dessous. */
-  .train {
-    gap: 8px;
-    padding: 10px 12px;
-  }
-  .t-time {
-    font-size: 14px;
-  }
-  .detail-head h3 {
-    font-size: 16px;
-  }
-  /* Cibles tactiles : une puce se vise au pouce, pas à la souris. */
-  .chip {
-    padding: 9px 14px;
-  }
-  .state {
-    padding: 30px 14px;
-  }
-}
-
-/* ============ Places restantes & alerte de tension ============ */
-/* Le nombre de places vient du MAX Planner officiel, via le relais optionnel :
-   tout ce bloc ne s'affiche que lorsque l'information a pu être récupérée. */
-
-.seats {
-  font-size: 11.5px;
-  font-weight: 800;
-  padding: 2px 7px;
-  border-radius: 999px;
-  white-space: nowrap;
-  border: 1px solid transparent;
-}
-.seats-calm {
-  background: #e6f5ec;
-  color: #1a6b38;
-  border-color: #c7e8d4;
-}
-.seats-watch {
-  background: #fff4e0;
-  color: #8a5a00;
-  border-color: #f7e0b5;
-}
-.seats-tight {
-  background: #ffe9d6;
-  color: #a33d00;
-  border-color: #f6cba7;
-}
-.seats-critical {
-  background: #fde3e8;
-  color: #a01230;
-  border-color: #f4bccb;
-}
-
-/* Le bandeau. Le clignotement est réservé aux deux niveaux les plus tendus :
-   allumé partout, il ne voudrait plus rien dire. */
-.tension {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 10px 0;
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  font-weight: 700;
-  font-size: 14px;
-  border: 1.5px solid var(--ko);
-  background: #fde3e8;
-  color: #8d0f2a;
-}
-.tension-ico {
-  font-size: 17px;
-  line-height: 1;
-}
-.tension-tight {
-  border-color: #d97400;
-  background: #fff1e2;
-  color: #8a4300;
-  animation: tension-pulse 1.6s ease-in-out infinite;
-}
-.tension-critical {
-  animation: tension-blink 1s steps(1, end) infinite;
-}
-@keyframes tension-pulse {
-  50% {
-    background: #ffe0c2;
-  }
-}
-@keyframes tension-blink {
-  50% {
-    background: #f8b6c4;
-    border-color: #8d0f2a;
-  }
-}
-/* Un clignotement qu'on ne peut pas arrêter est une gêne, parfois un risque.
-   Le message reste entièrement lisible sans l'animation. */
-@media (prefers-reduced-motion: reduce) {
-  .tension-tight,
-  .tension-critical {
-    animation: none;
-  }
-}
-
-/* Sur le calendrier : le total de places du jour sous le compte de trains. */
-.cell-seats {
-  align-self: flex-end;
-  font-size: 10.5px;
-  font-weight: 700;
-  opacity: 0.85;
-  line-height: 1.1;
-}
-.cell-tight .cell-seats,
-.cell-critical .cell-seats {
-  color: #a01230;
-  opacity: 1;
-}
-.lvl4 .cell-seats {
-  color: #eafff0;
-}
-.lvl4.cell-tight .cell-seats,
-.lvl4.cell-critical .cell-seats {
-  color: #ffe0e6;
-}
-/* Liseré sur les journées tendues, visible sans avoir à lire le chiffre. */
-.cell-critical {
-  box-shadow: inset 0 0 0 2px var(--ko);
-}
-.cell-tight {
-  box-shadow: inset 0 0 0 2px #d97400;
-}
-
-/* ---- Aller-retour sur dates choisies ---- */
-/* Un sens du voyage tient dans un bloc : la ligne de résumé, puis le détail des
-   jambes quand il y a une correspondance. */
-.rt-leg-group {
-  display: flex;
-  flex-direction: column;
   gap: 4px;
-  padding: 6px 0;
-  border-bottom: 1px dashed var(--line);
 }
-.rt-leg-group:last-child {
-  border-bottom: 0;
-}
-.rt-leg-group .train {
-  margin-left: 18px;
-  font-size: 13px;
-}
-.rt-leg-group .jy-wait {
-  margin-left: 18px;
-}
-
-/* ---- Réservation jambe par jambe ---- */
-/* Sur une correspondance il n'y a pas un billet mais deux : le lien vit donc
-   sur chaque ligne de train, discret, et non en gros bouton sous la carte. */
-.leg-reserve {
-  margin-left: auto;
-  flex: none;
-  font-size: 12px;
-  font-weight: 700;
-  text-decoration: none;
-  white-space: nowrap;
-  color: var(--pink);
-  border: 1px solid currentcolor;
-  border-radius: 7px;
-  padding: 2px 8px;
-}
-.leg-reserve:hover {
-  background: var(--pink);
-  color: #fff;
-}
-.jy-book-note {
-  margin-top: 8px;
-  font-size: 12.5px;
+.cal-dow {
   color: var(--muted);
+  font-size: 0.8125rem;
+  text-align: center;
 }
-
-/* ---- Carte de chaleur (gares × jours) ---- */
-/* Le tableau peut faire trente colonnes : il défile horizontalement dans son
-   propre conteneur, la page elle-même ne bouge pas. La première colonne reste
-   collée à gauche, sinon on perd le nom de la gare dès le premier défilement. */
-.hm-scroll {
-  margin-top: 14px;
-  overflow-x: auto;
-  padding-bottom: 6px;
-}
-.hm {
-  min-width: max-content;
-}
-.hm-row {
-  display: grid;
-  grid-template-columns: 160px repeat(var(--hm-cols), 26px);
-  align-items: stretch;
-}
-.hm-lab {
-  position: sticky;
-  left: 0;
-  z-index: 1;
+.day {
+  position: relative;
   display: flex;
-  gap: 8px;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   justify-content: space-between;
-  padding: 0 10px 0 4px;
-  background: var(--card);
-  border-right: 1px solid var(--line);
-  font-size: 12.5px;
-}
-.hm-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hm-total {
-  flex: none;
+  min-height: 3.375rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 0.25rem 0.375rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  line-height: 1.2;
+  text-align: left;
 }
-.hm-head .hm-day {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 4px 0;
+.day:hover {
+  border-color: var(--accent);
+}
+.day-num {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* « 25/12 » doit tenir dans une case de 38 px (écran de 320 px). */
+.day-num.has-month {
+  margin-inline: -0.125rem;
+  font-size: 0.75rem;
+  letter-spacing: -0.02em;
+}
+.day-count {
+  align-self: flex-end;
+  font-size: 1.1875rem;
+  font-weight: 800;
+}
+.day.has-trains {
+  border-color: var(--board);
+  background: var(--board);
+  color: var(--board-ink);
+}
+.day.has-trains .day-count {
+  color: var(--time);
+}
+.day.is-open {
+  border-style: dashed;
+  border-color: var(--muted);
+}
+.day.has-trains.is-open {
+  border-color: var(--board-ink);
+}
+.day.is-pending .day-count::before {
+  content: "";
+  display: block;
+  width: 0.875rem;
+  height: 3px;
+  margin-bottom: 0.375rem;
+  background: var(--line);
+}
+.day[aria-current] {
+  outline: 3px solid var(--ink);
+  outline-offset: 1px;
+  color: var(--ink);
+}
+.day.has-trains[aria-current] {
+  color: var(--board-ink);
+}
+/* Le jour choisi est déjà cerclé : le focus s'ajoute autour, en couleur. */
+.day[aria-current]:focus-visible {
+  box-shadow: 0 0 0 7px var(--accent);
+}
+.cal-note {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 0.9375rem;
+}
+.cal-note:empty {
+  display: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- Tableau de gare ---------- */
+
+.board {
+  position: relative;
+  --row: var(--board);
+  --row-alt: var(--board-alt);
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--row-alt);
+  color: var(--board-ink);
+}
+.board.is-arrivals {
+  --board: #0f6147;
+  --board-alt: #0b4d38;
+  --board-line: #2c8267;
+  --board-soft: #c5e5d9;
+}
+.board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.75rem 1rem;
+}
+.board-title {
+  text-wrap: balance;
+  font-size: 1.1875rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+.board-aside {
+  color: var(--board-soft);
+  font-weight: 600;
+}
+.board-aside:empty {
+  display: none;
+}
+.board :focus-visible {
+  outline-color: var(--time);
+}
+.row:nth-child(odd) {
+  background: var(--row);
+}
+.row-main {
+  display: grid;
+  grid-template-columns: 4.75rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 1rem;
+  min-height: 4rem;
+  padding: 0.5rem 1rem;
+}
+.row-main.row-station {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.row-time {
+  font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
-.hm-head .hm-day b {
-  color: var(--ink);
-  font-size: 11.5px;
+.row-time b {
+  display: block;
+  color: var(--time);
+  font-size: 1.625rem;
+  font-weight: 800;
 }
-.hm-cell {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 24px;
-  border: 1px solid var(--card);
-  border-radius: 4px;
-  font-size: 10.5px;
+.row-time > span {
+  color: var(--board-soft);
+}
+.row-time abbr {
+  margin-left: 0.25rem;
+  text-decoration: none;
+}
+.row-what {
+  line-height: 1.3;
+}
+.row-what b {
+  display: block;
+  font-size: 1.0625rem;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.hm-has {
-  cursor: pointer;
+.row-what small {
+  color: var(--board-soft);
+  font-size: 0.9375rem;
 }
-.hm-has:hover {
-  outline: 2px solid var(--pink);
-  outline-offset: -2px;
-}
-/* Le week-end est la question la plus posée : on le repère sans le colorer,
-   pour ne pas entrer en concurrence avec l'échelle de chaleur.
-   Le trait est posé par un pseudo-élément et non par une ombre interne : sur
-   une case aux coins arrondis, l'ombre épousait l'arrondi et dessinait une
-   petite coupe, très visible sur les cases vides d'un fond sombre. */
-.hm-cell.hm-we::after {
-  content: "";
-  position: absolute;
-  left: 2px;
-  right: 2px;
-  bottom: 0;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--violet);
-  opacity: 0.5;
-}
-.hm-head .hm-we,
-.hm-head .hm-we b {
-  color: var(--violet);
-}
-.lg-peak {
-  color: var(--muted);
-  font-size: 12px;
-}
-@media (max-width: 700px) {
-  .hm-row {
-    grid-template-columns: 118px repeat(var(--hm-cols), 24px);
-  }
-}
-
-/* ============ Attente et absence ============ */
-/* Un rond qui tourne dans une zone vide fait sauter la page quand les
-   résultats arrivent. Ces fantômes occupent la place à la bonne taille, et
-   disent au passage la forme de ce qui arrive. */
-.sk {
-  border-radius: 12px;
-  background: linear-gradient(90deg, var(--line) 25%, var(--bg) 37%, var(--line) 63%);
-  background-size: 400% 100%;
-  animation: sk 1.3s ease infinite;
-}
-.sk-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.sk-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 12px;
-}
-.sk-row {
-  height: 48px;
-}
-.sk-card {
-  height: 62px;
-}
-.sk-cal {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 8px;
-}
-.sk-cell {
-  aspect-ratio: 1 / 0.82;
-  min-height: 54px;
-  border-radius: 10px;
-}
-.sk-say {
-  color: var(--muted);
-  font-size: 13px;
-  text-align: center;
-  margin: 12px 0 0;
-}
-@keyframes sk {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: 0 0;
-  }
-}
-/* La raison de l'absence, sous le constat : elle compte autant que lui. */
-.state-why {
-  max-width: 46ch;
-  margin: 4px auto 10px;
-  font-size: 13px;
-  line-height: 1.45;
-}
-.state-empty .chip {
-  margin-top: 4px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .sk {
-    animation: none;
-  }
-}
-
-/* ============ Durée du trajet ============ */
-/* Le tri de la liste du jour, posé dans son en-tête : plus petit qu'un champ
-   du bandeau de recherche, il ne prétend pas au même rang. */
-.sel-sm {
-  height: 34px;
-  padding: 4px 8px;
-  font-size: 13px;
-}
-.t-dur-best {
-  background: var(--violet-l);
-  color: var(--violet-d);
-  font-weight: 700;
-}
-.t-best {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ok);
+.row-seats {
   white-space: nowrap;
-}
-
-/* ============ Gares récentes ============ */
-/* Le menu du champ de gare gagne deux intitulés de section : ils séparent ce
-   qui vient du visiteur de ce qui vient du catalogue. */
-.picker-head {
-  padding: 7px 10px 3px;
-  font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  text-align: right;
 }
-
-/* ============ Trajets épinglés ============ */
-/* La barre des trajets gardés sous la main, sous le bandeau de recherche.
-   Vide, elle ne prend aucune place. */
-.pins:empty {
+.row-seats.is-few {
+  border-radius: 4px;
+  background: var(--time);
+  padding: 0.125rem 0.5rem;
+  color: #101c2e;
+}
+.row-seats.is-busy {
+  color: var(--board-soft);
+  font-weight: 400;
+}
+.row-book,
+.btn-board {
+  display: inline-grid;
+  place-items: center;
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: 4px;
+  background: #ffffff;
+  padding: 0.25rem 1rem;
+  color: #103469;
+  font-weight: 800;
+  text-decoration: none;
+}
+.is-arrivals .row-book,
+.is-arrivals .btn-board {
+  color: #0b4d38;
+}
+.row-book:hover,
+.btn-board:hover {
+  background: var(--time);
+  color: #101c2e;
+}
+.row-more {
+  min-width: 4.5rem;
+  color: var(--board-soft);
+  font-weight: 700;
+  text-align: right;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.row summary {
+  cursor: pointer;
+  list-style: none;
+}
+.row summary::-webkit-details-marker {
   display: none;
 }
-.chip-pin {
-  border-color: var(--pink);
-  color: var(--pink);
-  font-weight: 700;
+.row summary:hover .row-more {
+  color: var(--board-ink);
 }
-.chip-pin.on {
-  background: var(--pink);
-  color: #fff;
+.row.is-full .row-main {
+  color: var(--board-soft);
 }
-.chip-pin:hover {
-  border-color: var(--pink);
-  color: var(--pink);
+.row.is-full .row-what b,
+.row.is-full .row-seats {
+  font-weight: 400;
 }
-.chip-pin.on:hover {
-  color: #fff;
+.row-legs {
+  border-top: 1px solid var(--board-line);
+  background: rgb(0 0 0 / 0.2);
 }
-
-/* Trois boutons dans la barre de titre, c'est un de plus qu'avant : sur un
-   écran étroit ils doivent se serrer, et pouvoir passer sous le titre plutôt
-   que d'élargir la page. */
-@media (max-width: 640px) {
-  .brand {
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-  .btn-theme,
-  .btn-kofi {
-    padding: 6px 10px;
-    font-size: 12px;
-  }
+.row-legs .row:nth-child(n) {
+  background: none;
 }
-
-/* Mention discrète de l'origine d'un résultat : vérifié en direct, partiel, ou
-   repli sur l'open data. Elle complète la phrase du résumé sans la dominer. */
-.live-note {
-  color: var(--muted);
-  font-size: 13px;
+.row-legs .row + .row {
+  border-top: 1px solid var(--board-line);
 }
-
-/* Jour vérifié en direct sur le calendrier : une mention minuscule, au même
-   niveau que le nombre de places, sans changer la couleur de la case. */
-.cell-direct {
-  align-self: flex-end;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+.row-legs .row-time b {
+  font-size: 1.25rem;
+}
+.row-wait {
+  padding: 0.375rem 1rem 0.375rem calc(4.75rem + 2rem);
+  color: var(--board-soft);
+  font-size: 0.9375rem;
+}
+.row-wait.is-walk {
+  color: var(--time);
+}
+.row-wait .link {
+  color: var(--board-ink);
+}
+.row-message {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding: 1.5rem 1rem;
+  font-size: 1.0625rem;
+}
+.row-why {
+  color: var(--board-soft);
+  font-size: 0.9375rem;
+}
+.row.is-pending .row-time b {
+  color: var(--board-soft);
+}
+.board-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1.25rem;
+  padding: 0.625rem 1rem;
+  color: var(--board-soft);
+  font-size: 0.9375rem;
+}
+.board-note:empty {
+  display: none;
+}
+.board-note .link {
+  color: var(--board-ink);
+}
+.row-group + .row-group {
+  border-top: 1px solid var(--board-line);
+}
+.row-group h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+  padding: 0.75rem 1rem 0.375rem;
+  font-size: 1.0625rem;
+  font-weight: 800;
+}
+.row-group h3::first-letter {
   text-transform: uppercase;
-  opacity: 0.7;
-  line-height: 1.1;
 }
-.lvl4 .cell-direct {
-  color: #eafff0;
+.row-group small {
+  color: var(--board-soft);
+  font-size: 0.9375rem;
+  font-weight: 400;
 }
-/* Trop étroit pour le mot : la case garde l'infobulle et une pastille. */
-@media (max-width: 640px) {
-  .cell-direct {
-    font-size: 0;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--violet);
-    opacity: 0.8;
+
+/* ---------- Carte ---------- */
+
+.map-box {
+  display: grid;
+  gap: 0.75rem;
+}
+.map {
+  z-index: 0;
+  height: clamp(22rem, 68vh, 42rem);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+}
+.map .leaflet-tile-pane {
+  filter: grayscale(1) contrast(0.85) brightness(1.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .map .leaflet-tile-pane {
+    filter: grayscale(1) invert(1) brightness(0.8) contrast(0.85);
+  }
+}
+:root[data-theme="dark"] .map .leaflet-tile-pane {
+  filter: grayscale(1) invert(1) brightness(0.8) contrast(0.85);
+}
+.map .leaflet-popup-content-wrapper,
+.map .leaflet-popup-tip,
+.map .leaflet-tooltip,
+.map .leaflet-bar a {
+  background: var(--surface);
+  color: var(--ink);
+}
+.map .leaflet-popup-content-wrapper {
+  border-radius: 6px;
+}
+.map-pop {
+  display: grid;
+  gap: 0.125rem;
+  font:
+    400 1rem/1.4 "Nunito Sans",
+    system-ui,
+    sans-serif;
+}
+
+/* ---------- 31 jours par gare ---------- */
+
+.heat {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.heat-scroll {
+  overflow: auto;
+  max-height: 75vh;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.heat table {
+  border-collapse: separate;
+  border-spacing: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.heat thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface);
+  padding: 0.375rem 0;
+  font-size: 0.875rem;
+}
+.heat thead th span {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.heat thead th.is-weekend {
+  color: var(--accent);
+}
+.heat th:first-child {
+  position: sticky;
+  z-index: 2;
+  left: 0;
+  max-width: 11rem;
+  background: var(--surface);
+  padding: 0.25rem 0.625rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+}
+.heat thead th:first-child {
+  z-index: 3;
+}
+.heat td {
+  min-width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  background: var(--bg);
+}
+.heat td button {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--fill);
+  padding: 0;
+  color: var(--on, #ffffff);
+  font-weight: 700;
+}
+.heat-1 {
+  --fill: #b7cdf0;
+  --on: #101c2e;
+}
+.heat-2 {
+  --fill: #7ba4e2;
+  --on: #101c2e;
+}
+.heat-3 {
+  --fill: #2f66b8;
+}
+.heat-4 {
+  --fill: #103469;
+}
+
+/* ---------- Pied de page ---------- */
+
+.about,
+.foot {
+  border-top: 1px solid var(--line);
+}
+.about {
+  padding-block: 2rem;
+}
+.about h2 {
+  margin-bottom: 0.75rem;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.about details {
+  max-width: 44rem;
+  border-bottom: 1px solid var(--line);
+}
+.about summary {
+  padding-block: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.about details p {
+  padding-bottom: 1rem;
+  color: var(--muted);
+}
+.foot {
+  padding-block: 1.25rem 2.5rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.foot p + p {
+  margin-top: 0.5rem;
+}
+#app-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1.25rem;
+}
+
+/* ---------- Grand écran ---------- */
+
+@media (min-width: 60rem) {
+  .view {
+    grid-template-columns: 21.5rem minmax(0, 1fr);
+    gap: 2rem;
+    padding-block: 2rem 3rem;
+  }
+}
+
+/* ---------- Téléphone ---------- */
+
+@media (max-width: 40rem) {
+  .top-in {
+    padding-inline: 0;
+  }
+  .brand {
+    width: 100%;
+    padding: 0.75rem 1rem 0.25rem;
+  }
+  .nav {
+    width: 100%;
+    gap: 0;
+  }
+  .nav a {
+    flex: 1;
+    padding-block: 0.625rem;
+  }
+  .row-main {
+    grid-template-columns: 4.25rem minmax(0, 1fr) auto;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    padding: 0.625rem 0.875rem;
+  }
+  .row-time {
+    grid-row: span 2;
+    align-self: start;
+  }
+  .row-time b {
+    font-size: 1.5rem;
+  }
+  .row-what {
+    grid-column: 2 / -1;
+  }
+  .row-seats {
+    justify-self: start;
+    text-align: left;
+  }
+  .row-main.row-station {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .row-station .row-what {
+    grid-column: 1;
+  }
+  .row-station .row-seats {
+    justify-self: end;
+    text-align: right;
+  }
+  .row-station .row-more {
+    display: none;
+  }
+  .row-wait {
+    padding-left: 5.875rem;
+  }
+  .board-head,
+  .board-note {
+    padding-inline: 0.875rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .day.is-pending .day-count::before,
+  .row-seats.is-busy {
+    animation: wait 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes wait {
+    to {
+      opacity: 0.35;
+    }
   }
 }

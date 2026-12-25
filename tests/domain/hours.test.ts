@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANY_HOUR, isOpen, trainWithinHours, withinHours } from "@/domain/hours";
+import { ANY_HOUR, isOpen, stillToCome, trainWithinHours, withinHours } from "@/domain/hours";
 import type { Train } from "@/domain/models";
 
 const H = (h: number): number => h * 60;
@@ -58,5 +58,19 @@ describe("trainWithinHours", () => {
   it("déduit le passage de minuit de l'horaire", () => {
     expect(trainWithinHours(train("22:30", "06:15"), { after: 0, before: H(23) })).toBe(false);
     expect(trainWithinHours(train("08:00", "11:00"), { after: 0, before: H(23) })).toBe(true);
+  });
+});
+
+describe("stillToCome", () => {
+  const now = new Date("2026-09-08T14:05:00Z"); // 16:05 à Paris, où que tourne le test
+
+  it("écarte les trains du jour déjà partis", () => {
+    const list = [train("16:04", "18:00"), train("16:05", "18:00"), train("20:00", "22:00")];
+    expect(stillToCome(list, now).map((t) => t.departure)).toEqual(["16:05", "20:00"]);
+  });
+
+  it("garde tous les trains des jours suivants", () => {
+    const tomorrow = { ...train("06:00", "08:00"), date: "2026-09-09" };
+    expect(stillToCome([tomorrow], now)).toHaveLength(1);
   });
 });

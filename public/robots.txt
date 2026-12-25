@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://tgv-max.snownamida.top/sitemap.xml
+Sitemap: https://tgv.mathys.cc/sitemap.xml

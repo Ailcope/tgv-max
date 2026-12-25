@@ -3,37 +3,41 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TGV MAX Planner : trouvez vos places MAX disponibles</title>
+    <title>TGV MAX Planner : les places à 0 €, vérifiées en direct</title>
     <meta
       name="description"
-      content="Trouvez les places TGV Max disponibles : calendrier sur 30 jours, destinations du jour, carte de chaleur gares × jours, correspondances, carte du réseau ferré et allers-retours. Gratuit, basé sur les données ouvertes SNCF."
+      content="Trouvez les billets TGV à 0 € des abonnements MAX JEUNE et MAX SENIOR : 31 jours vérifiés en direct pour un trajet, avec ou sans correspondance, et tous les trains au départ d'une gare."
     />
-    <link rel="canonical" href="https://tgv-max.snownamida.top/" />
+    <link rel="canonical" href="https://tgv.mathys.cc/" />
 
-    <!-- Open Graph / partage -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="TGV MAX Planner" />
-    <meta property="og:title" content="TGV MAX Planner : trouvez vos places MAX disponibles" />
+    <meta property="og:title" content="TGV MAX Planner : les places à 0 €, vérifiées en direct" />
     <meta
       property="og:description"
-      content="Calendrier 30 jours des places TGV Max, destinations du jour, carte de chaleur, correspondances, carte du réseau ferré, allers-retours journée et week-end. Gratuit et open source."
+      content="Trouvez les billets TGV à 0 € des abonnements MAX JEUNE et MAX SENIOR : 31 jours vérifiés en direct pour un trajet, avec ou sans correspondance, et tous les trains au départ d'une gare."
     />
-    <meta property="og:url" content="https://tgv-max.snownamida.top/" />
+    <meta property="og:url" content="https://tgv.mathys.cc/" />
     <meta property="og:locale" content="fr_FR" />
 
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link
-      rel="icon"
-      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚄</text></svg>"
+      rel="preload"
+      href="/fonts/nunito-sans-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
     />
 
     <!-- Application installable, consultable hors réseau (voir public/sw.js) -->
     <link rel="manifest" href="manifest.webmanifest" />
-    <meta name="theme-color" content="#14213d" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1a2537" media="(prefers-color-scheme: dark)" />
     <link rel="apple-touch-icon" href="icon-192.png" />
     <meta name="apple-mobile-web-app-title" content="TGV MAX" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
 
-    <!-- Données structurées : application + FAQ (le texte reflète la section visible ci-dessous) -->
+    <!-- Données structurées : le texte reprend la section visible ci-dessous -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -41,11 +45,15 @@
           {
             "@type": "WebApplication",
             "name": "TGV MAX Planner",
-            "url": "https://tgv-max.snownamida.top/",
+            "url": "https://tgv.mathys.cc/",
             "applicationCategory": "TravelApplication",
             "operatingSystem": "Web",
-            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
-            "description": "Planificateur de voyages TGV Max : calendrier des places MAX disponibles sur 30 jours, destinations du jour, carte de chaleur gares × jours, correspondances, carte du réseau ferré et allers-retours."
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "EUR"
+            },
+            "description": "Trouvez les billets TGV à 0 € des abonnements MAX JEUNE et MAX SENIOR : 31 jours vérifiés en direct pour un trajet, avec ou sans correspondance, et tous les trains au départ d'une gare."
           },
           {
             "@type": "FAQPage",
@@ -55,47 +63,47 @@
                 "name": "C'est quoi une « place MAX » ?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Sur chaque TGV INOUI et Intercités éligible, la SNCF ouvre un quota limité de places réservables à 0 € pour les abonnés MAX JEUNE (16-27 ans) et MAX SENIOR (60 ans et plus). Quand le quota est épuisé, le train reste accessible en tarif normal. Ce site montre où il reste des places MAX."
+                  "text": "Un billet à 0 € réservé aux abonnés MAX JEUNE (16-27 ans) et MAX SENIOR (60 ans et plus). Chaque TGV INOUI et Intercités éligible en ouvre un petit nombre. Quand elles sont prises, le train reste ouvert au tarif normal."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Les disponibilités affichées sont-elles en temps réel ?",
+                "name": "Les places affichées sont-elles à jour ?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Non. La SNCF publie un export une fois par jour, tôt le matin, sur une fenêtre glissante d'environ 30 jours. Une place affichée disponible peut donc avoir été réservée entre-temps. L'heure du dernier export est affichée en haut de la page ; confirmez toujours sur SNCF Connect."
+                  "text": "Dans Trajet et Aller-retour, chaque journée est vérifiée en direct auprès du service MAX de la SNCF, et l'heure de vérification est indiquée. Dans Où partir, les gares se vérifient quand vous les ouvrez. Seul le tableau « 31 jours » repose sur l'export que la SNCF publie une fois par jour, qui oublie beaucoup de places."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Pourquoi je ne trouve aucune place MAX sur mon trajet ?",
+                "name": "Pourquoi je ne trouve aucune place sur mon trajet ?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Les quotas sont faibles et partent très vite, surtout les vendredis, dimanches et pendant les vacances. Réservez dès l'ouverture des ventes (environ 30 jours avant), visez les heures creuses et le milieu de semaine, et utilisez le calendrier du site pour repérer d'un coup d'œil les jours où il reste des places. Si le trajet direct ne donne rien, la carte de chaleur montre les gares encore desservies, et les correspondances reconstituent un itinéraire en plusieurs trains."
+                  "text": "Les places partent vite, surtout les vendredis, les dimanches et pendant les vacances. Réservez dès l'ouverture, 30 jours avant le départ, visez le milieu de semaine, ou cherchez avec correspondance depuis l'écran Trajet."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Comment réserver une fois la place trouvée ?",
+                "name": "Comment réserver ?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "La réservation se fait sur SNCF Connect (ou l'application), avec votre abonnement TGV Max. Ce site est un moteur de recherche : il ne réserve rien lui-même."
+                  "text": "Sur SNCF Connect, avec votre abonnement. Le bouton Réserver ouvre la recherche déjà remplie. Avec une correspondance, chaque train se réserve séparément. Ce site ne réserve rien lui-même."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Le site fonctionne-t-il sans réseau ?",
+                "name": "Le site marche-t-il sans réseau ?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Oui, en partie. Le site s'installe comme une application depuis le menu du navigateur, et reste consultable hors réseau : l'interface se rouvre, et les recherches déjà faites restent lisibles. Les nouvelles recherches, elles, ont besoin de la connexion pour interroger les données SNCF."
+                  "text": "En partie. Il s'installe comme une application, et les recherches déjà faites restent lisibles. Une nouvelle recherche a besoin de la connexion."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Ce site est-il un service officiel de la SNCF ?",
+                "name": "Est-ce un service de la SNCF ?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Non. C'est un projet indépendant et open source, construit sur le jeu de données ouvert « tgvmax » publié par la SNCF (licence ODbL). Il n'a aucun lien avec la SNCF."
+                  "text": "Non. C'est un projet indépendant et open source, sans lien avec la SNCF, construit sur ses données ouvertes (licence ODbL)."
                 }
               },
               {
@@ -103,7 +111,7 @@
                 "name": "Quels trains sont couverts ?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Les TGV INOUI et Intercités éligibles TGV Max en France, ainsi que les liaisons internationales présentes dans les données SNCF (Allemagne, Espagne, Italie, Belgique, Luxembourg, Suisse)."
+                  "text": "Les TGV INOUI et Intercités éligibles en France, et les liaisons vers l'Allemagne, l'Espagne, l'Italie, la Belgique, le Luxembourg et la Suisse présentes dans les données SNCF."
                 }
               }
             ]
@@ -115,112 +123,83 @@
   <body>
     <div id="app"></div>
 
-    <!-- Section statique (indexable sans JavaScript) : présentation + FAQ -->
-    <section class="about wrap">
-      <h2>Trouver une place TGV Max, sans se battre avec SNCF Connect</h2>
-      <p>
-        Avec un abonnement <strong>MAX JEUNE</strong> ou <strong>MAX SENIOR</strong>, les voyages
-        sont illimités, mais chaque train n'ouvre qu'un petit quota de places à 0 €, vite parti.
-        SNCF Connect ne permet de chercher qu'une date et un trajet à la fois ; ce site retourne le
-        problème et exploite votre vrai atout : <strong>la flexibilité</strong>.
-      </p>
-      <ul>
-        <li>📅 <strong>Calendrier</strong> : les places MAX d'un trajet sur 30 jours, en un coup d'œil ;</li>
-        <li>🧭 <strong>Où aller ?</strong> : les destinations disponibles depuis une gare, ou les départs menant à une gare choisie, triables par popularité ;</li>
-        <li>🔥 <strong>Carte de chaleur</strong> : toutes les gares croisées avec tous les jours à venir, quand ni la destination ni la date ne sont fixées ;</li>
-        <li>🔀 <strong>Correspondances</strong> : quand le direct est complet, des itinéraires en 2 à 4 trains (trains de nuit compris) ;</li>
-        <li>🗺️ <strong>Carte</strong> : les destinations posées sur le vrai réseau ferré, LGV mises en évidence ;</li>
-        <li>🔁 <strong>Aller-retour</strong> : journées et week-ends jouables avec des places dans les deux sens.</li>
-      </ul>
-      <p>
-        Les recherches se filtrent par plage horaire, se trient par durée, et les trajets suivis
-        se gardent d'une visite à l'autre. Le site s'installe comme une application et reste
-        consultable hors réseau, en thème clair ou sombre.
-      </p>
-
-      <h2 id="faq">Questions fréquentes</h2>
+    <!-- Section statique, lisible sans JavaScript -->
+    <section class="about wrap" id="faq">
+      <h2>Questions fréquentes</h2>
       <details>
         <summary>C'est quoi une « place MAX » ?</summary>
         <p>
-          Sur chaque TGV INOUI et Intercités éligible, la SNCF ouvre un quota limité de places
-          réservables à 0 € pour les abonnés MAX JEUNE (16-27 ans) et MAX SENIOR (60 ans et plus).
-          Quand le quota est épuisé, le train reste accessible en tarif normal. Ce site montre où il
-          reste des places MAX.
+          Un billet à 0 € réservé aux abonnés MAX JEUNE (16-27 ans) et MAX SENIOR (60 ans et plus).
+          Chaque TGV INOUI et Intercités éligible en ouvre un petit nombre. Quand elles sont prises,
+          le train reste ouvert au tarif normal.
         </p>
       </details>
       <details>
-        <summary>Les disponibilités affichées sont-elles en temps réel ?</summary>
+        <summary>Les places affichées sont-elles à jour ?</summary>
         <p>
-          Non. La SNCF publie un export une fois par jour, tôt le matin, sur une fenêtre glissante
-          d'environ 30 jours. Une place affichée disponible peut donc avoir été réservée
-          entre-temps. L'heure du dernier export est affichée en haut de la page ; confirmez
-          toujours sur SNCF Connect.
+          Dans Trajet et Aller-retour, chaque journée est vérifiée en direct auprès du service MAX
+          de la SNCF, et l'heure de vérification est indiquée. Dans Où partir, les gares se
+          vérifient quand vous les ouvrez. Seul le tableau « 31 jours » repose sur l'export que la
+          SNCF publie une fois par jour, qui oublie beaucoup de places.
         </p>
       </details>
       <details>
-        <summary>Pourquoi je ne trouve aucune place MAX sur mon trajet ?</summary>
+        <summary>Pourquoi je ne trouve aucune place sur mon trajet ?</summary>
         <p>
-          Les quotas sont faibles et partent très vite, surtout les vendredis, dimanches et pendant
-          les vacances. Réservez dès l'ouverture des ventes (environ 30 jours avant), visez les
-          heures creuses et le milieu de semaine, et utilisez le calendrier du site pour repérer
-          d'un coup d'œil les jours où il reste des places. Si le trajet direct ne donne rien, la
-          carte de chaleur montre les gares encore desservies, et les correspondances reconstituent
-          un itinéraire en plusieurs trains.
+          Les places partent vite, surtout les vendredis, les dimanches et pendant les vacances.
+          Réservez dès l'ouverture, 30 jours avant le départ, visez le milieu de semaine, ou
+          cherchez avec correspondance depuis l'écran Trajet.
         </p>
       </details>
       <details>
-        <summary>Comment réserver une fois la place trouvée ?</summary>
+        <summary>Comment réserver ?</summary>
         <p>
-          La réservation se fait sur SNCF Connect (ou l'application), avec votre abonnement TGV
-          Max. Ce site est un moteur de recherche : il ne réserve rien lui-même.
+          Sur SNCF Connect, avec votre abonnement. Le bouton Réserver ouvre la recherche déjà
+          remplie. Avec une correspondance, chaque train se réserve séparément. Ce site ne réserve
+          rien lui-même.
         </p>
       </details>
       <details>
-        <summary>Le site fonctionne-t-il sans réseau ?</summary>
+        <summary>Le site marche-t-il sans réseau ?</summary>
         <p>
-          Oui, en partie. Le site s'installe comme une application depuis le menu du navigateur, et
-          reste consultable hors réseau : l'interface se rouvre, et les recherches déjà faites
-          restent lisibles. Les nouvelles recherches, elles, ont besoin de la connexion pour
-          interroger les données SNCF.
+          En partie. Il s'installe comme une application, et les recherches déjà faites restent
+          lisibles. Une nouvelle recherche a besoin de la connexion.
         </p>
       </details>
       <details>
-        <summary>Ce site est-il un service officiel de la SNCF ?</summary>
+        <summary>Est-ce un service de la SNCF ?</summary>
         <p>
-          Non. C'est un projet indépendant et
-          <a href="https://github.com/Snownamida/tgv-max" target="_blank" rel="noopener">open source</a>,
-          construit sur le jeu de données ouvert « tgvmax » publié par la SNCF (licence ODbL). Il
-          n'a aucun lien avec la SNCF.
+          Non. C'est un projet indépendant et open source, sans lien avec la SNCF, construit sur ses
+          données ouvertes (licence ODbL).
         </p>
       </details>
       <details>
         <summary>Quels trains sont couverts ?</summary>
         <p>
-          Les TGV INOUI et Intercités éligibles TGV Max en France, ainsi que les liaisons
-          internationales présentes dans les données SNCF (Allemagne, Espagne, Italie, Belgique,
-          Luxembourg, Suisse).
+          Les TGV INOUI et Intercités éligibles en France, et les liaisons vers l'Allemagne,
+          l'Espagne, l'Italie, la Belgique, le Luxembourg et la Suisse présentes dans les données
+          SNCF.
         </p>
       </details>
-
-      <p class="support-line">
-        Ce site est gratuit, sans publicité et open source. S'il vous a fait gagner un billet,
-        vous pouvez
-        <a href="https://ko-fi.com/snownamida" target="_blank" rel="noopener">offrir un café ☕</a>
-        pour aider à le maintenir.
-      </p>
     </section>
 
-    <footer class="foot">
+    <footer class="foot wrap">
+      <p id="app-foot"></p>
       <p>
         Données :
-        <a href="https://ressources.data.sncf.com/explore/dataset/tgvmax/" target="_blank" rel="noopener"
-          >jeu de données ouvert SNCF « tgvmax »</a
-        >, mis à jour chaque matin (fenêtre glissante ~30 jours). « Place MAX » = un billet à 0 €
-        réservable pour les abonnés MAX JEUNE / MAX SENIOR.
-      </p>
-      <p class="foot-sub">
-        Projet non officiel, sans lien avec la SNCF. La disponibilité affichée reflète le dernier
-        export et peut évoluer d'ici votre réservation.
+        <a
+          href="https://ressources.data.sncf.com/explore/dataset/tgvmax/"
+          target="_blank"
+          rel="noopener"
+          >jeu ouvert « tgvmax » de la SNCF</a
+        >. Projet non officiel,
+        <a href="https://github.com/Ailcope/tgv-max" target="_blank" rel="noopener">open source</a>,
+        d'après celui de
+        <a href="https://github.com/Snownamida/tgv-max" target="_blank" rel="noopener"
+          >Snownamida</a
+        >
+        (<a href="https://ko-fi.com/snownamida" target="_blank" rel="noopener">lui offrir un café</a
+        >).
       </p>
     </footer>
 

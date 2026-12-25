@@ -20,7 +20,7 @@ export function transferLabel(
   if (arrivedAt === leavingFrom) {
     return {
       changesStation: false,
-      text: `⏱ ${wait} de correspondance à ${prettyStation(leavingFrom)}`,
+      text: `${wait} d'attente à ${prettyStation(leavingFrom)}`,
     };
   }
   const a = preciseByName(arrivedAt);
@@ -30,7 +30,7 @@ export function transferLabel(
   return {
     changesStation: true,
     text: apart
-      ? `🚇 ${wait} de correspondance, changement de gare ${route}`
-      : `🚶 ${wait} de correspondance, à pied ${route}`,
+      ? `${wait} pour changer de gare, ${route}`
+      : `${wait} de correspondance, à pied ${route}`,
   };
 }

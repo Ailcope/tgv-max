@@ -1,21 +1,19 @@
-/** A top-level tab view. Its `element` is created once; `activate()` runs on show. */
+/** Un écran du site. Son `element` est créé une fois ; `activate()` tourne à chaque affichage. */
 export interface View {
   readonly id: string;
   readonly label: string;
-  readonly emoji: string;
-  readonly hint: string;
   readonly element: HTMLElement;
-  /** Called every time the view becomes visible (lazy first load, map resize…). */
+  /** Appelée chaque fois que l'écran devient visible (premier chargement, taille de la carte…). */
   activate(): void;
-  /** Optional: pre-fill the view from the command palette (origin, and destination if it takes one). */
-  preset?(origin: string, destination?: string): void;
+  /** Appelée quand l'écran est quitté : il cesse d'interroger le relais. */
+  deactivate(): void;
   /**
    * Les paramètres qui décrivent la recherche en cours, tels qu'ils voyageront
-   * dans l'adresse de la page. Une vue qui n'a rien à partager s'en dispense.
+   * dans l'adresse de la page.
    */
-  state?(): Record<string, string>;
+  state(): Record<string, string>;
   /** L'inverse : reprendre une recherche lue dans l'adresse. */
-  restore?(params: Record<string, string>): void;
+  restore(params: Record<string, string>): void;
   /**
    * Posée par l'application, appelée par la vue quand sa recherche change.
    * C'est ce qui tient l'adresse à jour sans que la vue ait à connaître
