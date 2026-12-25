@@ -1,16 +1,17 @@
 import { FREEPLACES_RELAY } from "@/config";
-import type { DaySeats, SeatsByDate, Train } from "@/domain/models";
-import { summarizeDay } from "@/domain/tension";
+import type { DaySeats } from "@/domain/models";
+import { summarizeDay } from "@/domain/seats";
 import type { FreePlacesResponse } from "./dto";
 import type { FetchFn } from "./SncfApiClient";
 
-/** Requêtes menées de front : assez pour que 30 jours arrivent vite, assez peu
- *  pour ne pas assommer le relais ni le service qu'il protège. */
-const CONCURRENCY = 4;
-
-/** Au-delà, on considère que le relais est cassé et on cesse de le solliciter
- *  pour la durée de la session : mieux vaut perdre l'info que marteler. */
+/** Au-delà, on considère que le relais est cassé et on cesse de le solliciter un
+ *  moment : mieux vaut perdre l'info que marteler. */
 const MAX_CONSECUTIVE_FAILURES = 3;
+
+/** Durée de cette coupure. Pas toute la session : un 502 revient aussi pour un
+ *  couple que le MAX Planner ne connaît pas, et trois de suite ne disent pas que
+ *  le relais est en panne. */
+const BREAK_MS = 60_000;
 
 /** 429 (trop de requêtes) et 503 (relais saturé) : le relais demande d'attendre,
  *  il n'est pas en panne. On patiente puis on réessaie, sans compter d'échec. */
@@ -40,6 +41,16 @@ export function parseRetryAfter(value: string | null | undefined, now = Date.now
   return Math.min(Math.max(ms, 0), MAX_WAIT_MS);
 }
 
+/** Au-delà, une réponse gardée en mémoire est redemandée (le relais fait de même). */
+const FRESH_MS = 20 * 60_000;
+
+interface CachedDay {
+  since: number;
+  day: Promise<DaySeats | null>;
+  /** Qui attend encore cette réponse. */
+  wanted: Array<() => boolean>;
+}
+
 const RATE_LIMITED = Symbol("rate-limited");
 
 type SleepFn = (ms: number) => Promise<void>;
@@ -54,9 +65,10 @@ type SleepFn = (ms: number) => Promise<void>;
  * nombre de places est un bonus, jamais une dépendance.
  */
 export class FreePlacesRepository {
-  private readonly cache = new Map<string, Promise<DaySeats | null>>();
+  private readonly cache = new Map<string, CachedDay>();
   private failures = 0;
-  private broken = false;
+  /** Instant jusqu'auquel le relais est tenu pour cassé. */
+  private brokenUntil = 0;
   /** Instant avant lequel on ne sollicite plus le relais (partagé par toutes les requêtes). */
   private pausedUntil = 0;
   /** Un appel limité est en train de réessayer ; les autres attendent dans `waiting`. */
@@ -69,9 +81,9 @@ export class FreePlacesRepository {
     private readonly sleepFn: SleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   ) {}
 
-  /** `false` quand aucun relais n'est configuré, ou qu'il a lâché. */
+  /** `false` quand aucun relais n'est configuré, ou qu'il vient de lâcher. */
   get enabled(): boolean {
-    return Boolean(this.base) && !this.broken;
+    return Boolean(this.base) && this.brokenUntil <= Date.now();
   }
 
   /** URL interrogée pour un O/D et une date (pure, testable). */
@@ -85,30 +97,51 @@ export class FreePlacesRepository {
     return `${this.base.replace(/\/$/, "")}/search-freeplaces-proposals?${p.toString()}`;
   }
 
-  /** Places restantes un jour donné, ou `null` si l'information est hors d'atteinte. */
-  day(originCode: string, destinationCode: string, date: string): Promise<DaySeats | null> {
+  /**
+   * Places restantes un jour donné, ou `null` si l'information est hors d'atteinte.
+   *
+   * `wanted` est relu avant chaque appel : une recherche abandonnée ne doit pas
+   * continuer à vider le quota du relais devant celle que l'on regarde.
+   */
+  day(
+    originCode: string,
+    destinationCode: string,
+    date: string,
+    wanted: () => boolean = () => true,
+  ): Promise<DaySeats | null> {
     if (!this.enabled) return Promise.resolve(null);
     const key = `${originCode}|${destinationCode}|${date}`;
-    let hit = this.cache.get(key);
-    if (!hit) {
-      hit = this.fetchDay(originCode, destinationCode, date).then((r) => {
-        if (r !== RATE_LIMITED) return r;
-        // Relais saturé : journée absente cette fois, mais pas mémorisée comme perdue.
-        this.cache.delete(key);
-        return null;
-      });
-      this.cache.set(key, hit);
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.since < FRESH_MS) {
+      hit.wanted.push(wanted);
+      return hit.day;
     }
-    return hit;
+    // Deux recherches peuvent partager un appel en attente : il n'est abandonné
+    // que si plus aucune n'en veut.
+    const waiters = [wanted];
+    const anyone = (): boolean => waiters.some((w) => w());
+    const entry: CachedDay = {
+      since: Date.now(),
+      wanted: waiters,
+      day: this.fetchDay(originCode, destinationCode, date, anyone).then((r) => {
+        // Sans réponse, rien n'est retenu : la prochaine demande retentera.
+        if (r === null && this.cache.get(key) === entry) this.cache.delete(key);
+        return r;
+      }),
+    };
+    this.cache.set(key, entry);
+    return entry.day;
   }
 
   private async fetchDay(
     originCode: string,
     destinationCode: string,
     date: string,
-  ): Promise<DaySeats | null | typeof RATE_LIMITED> {
+    wanted: () => boolean,
+  ): Promise<DaySeats | null> {
     const url = this.buildUrl(originCode, destinationCode, date);
     try {
+      if (!wanted()) return null;
       if (this.pausedUntil <= Date.now()) {
         const first = await this.attempt(url, date, 0);
         if (first !== RATE_LIMITED) return first;
@@ -116,15 +149,19 @@ export class FreePlacesRepository {
       return await this.oneByOne(async () => {
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
           const pause = this.pausedUntil - Date.now();
-          if (pause > 0) await this.sleepFn(pause);
+          if (pause > 0 && wanted()) await this.sleepFn(pause);
+          if (!wanted()) return null;
           const res = await this.attempt(url, date, attempt);
           if (res !== RATE_LIMITED) return res;
         }
-        return RATE_LIMITED;
+        return null;
       });
     } catch {
       this.failures += 1;
-      if (this.failures >= MAX_CONSECUTIVE_FAILURES) this.broken = true;
+      if (this.failures >= MAX_CONSECUTIVE_FAILURES) {
+        this.failures = 0;
+        this.brokenUntil = Date.now() + BREAK_MS;
+      }
       return null;
     }
   }
@@ -146,7 +183,8 @@ export class FreePlacesRepository {
     if (!res.ok) throw new Error(`relais places libres ${res.status}`);
     const body = (await res.json()) as FreePlacesResponse;
     this.failures = 0;
-    return summarizeDay(date, body.proposals ?? [], body.ratio ?? 0);
+    const day = summarizeDay(date, body.proposals ?? [], body.ratio ?? 0);
+    return { ...day, at: body.updated ?? Date.now() };
   }
 
   /**
@@ -165,37 +203,5 @@ export class FreePlacesRepository {
       if (next) next();
       else this.retrying = false;
     }
-  }
-
-  /**
-   * Places restantes sur plusieurs dates. Les dates sont traitées par petits
-   * paquets ; celles qui échouent sont simplement absentes du résultat.
-   */
-  async range(originCode: string, destinationCode: string, dates: string[]): Promise<SeatsByDate> {
-    const out: SeatsByDate = {};
-    if (!this.enabled) return out;
-    const queue = [...dates];
-    const worker = async (): Promise<void> => {
-      for (let date = queue.shift(); date !== undefined; date = queue.shift()) {
-        const day = await this.day(originCode, destinationCode, date);
-        if (day) out[date] = day;
-      }
-    };
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-    return out;
-  }
-
-  /**
-   * Reporte les places sur une liste de trains, en les appariant par numéro.
-   * Le dataset ouvert et le MAX Planner ne recensent pas exactement les mêmes
-   * circulations : un train sans correspondance garde `seats` à `undefined`,
-   * ce qui se lit « inconnu » et non « complet ».
-   */
-  static attach(trains: Train[], day: DaySeats | null): Train[] {
-    if (!day) return trains;
-    return trains.map((t) => {
-      const seats = day.byTrain[t.trainNo];
-      return seats === undefined ? t : { ...t, seats };
-    });
   }
 }

@@ -1,3 +1,4 @@
+import { iso } from "@/lib/dates";
 import type { Train } from "./models";
 import { hhmmToMinutes } from "./time";
 
@@ -43,4 +44,11 @@ export function withinHours(
 /** Le même test pour un train du jeu de données. */
 export function trainWithinHours(t: Train, w: HourWindow): boolean {
   return withinHours(t.departure, t.arrival, t.arrival < t.departure, w);
+}
+
+/** Écarte les trains du jour déjà partis : on ne réserve pas un train passé. */
+export function stillToCome(trains: Train[], now: Date = new Date()): Train[] {
+  const date = iso(now);
+  const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  return trains.filter((t) => t.date > date || (t.date === date && t.departure >= time));
 }

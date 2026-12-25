@@ -50,7 +50,8 @@ export function planDayTrips(
 ): DayTrip[] {
   const trips: DayTrip[] = [];
   for (const date of Object.keys(outboundByDate)) {
-    const outs = outboundByDate[date];
+    // Un train de nuit arrive le lendemain : il n'a pas sa place dans une journée.
+    const outs = outboundByDate[date]?.filter((t) => t.arrival > t.departure);
     const ins = inboundByDate[date];
     if (!outs?.length || !ins?.length) continue;
     const outbound = earliestArrival(outs);

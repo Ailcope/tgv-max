@@ -1,30 +1,10 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildHeatmap,
-  countStations,
-  heatDates,
-  heatPeak,
-  type StationDateCount,
-} from "@/domain/heatmap";
+import { buildHeatmap, countStations, heatLevel, type StationDateCount } from "@/domain/heatmap";
 
 const count = (station: string, date: string, trains: number): StationDateCount => ({
   station,
   date,
   trains,
-});
-
-describe("heatDates", () => {
-  it("rend la fenêtre demandée à partir du jour donné", () => {
-    expect(heatDates(3, new Date(2026, 8, 5))).toEqual(["2026-09-05", "2026-09-06", "2026-09-07"]);
-  });
-
-  it("passe les fins de mois sans trou", () => {
-    expect(heatDates(2, new Date(2026, 8, 30))).toEqual(["2026-09-30", "2026-10-01"]);
-  });
-
-  it("rend une fenêtre vide plutôt que de planter sur un nombre négatif", () => {
-    expect(heatDates(-1)).toEqual([]);
-  });
 });
 
 describe("buildHeatmap", () => {
@@ -103,20 +83,16 @@ describe("countStations", () => {
   });
 });
 
-describe("heatPeak", () => {
-  it("rend la case la plus fournie du tableau, pas le total d'une ligne", () => {
-    const rows = buildHeatmap(
-      [
-        count("LYON (intramuros)", "2026-09-05", 4),
-        count("LYON (intramuros)", "2026-09-06", 4),
-        count("MARSEILLE ST CHARLES", "2026-09-05", 6),
-      ],
-      ["2026-09-05", "2026-09-06"],
-    );
-    expect(heatPeak(rows)).toBe(6);
-  });
-
-  it("rend 0 sur un tableau vide", () => {
-    expect(heatPeak([])).toBe(0);
+describe("heatLevel", () => {
+  it("buckets counts into 0..4", () => {
+    expect(heatLevel(0)).toBe(0);
+    expect(heatLevel(1)).toBe(1);
+    expect(heatLevel(2)).toBe(1);
+    expect(heatLevel(3)).toBe(2);
+    expect(heatLevel(5)).toBe(2);
+    expect(heatLevel(6)).toBe(3);
+    expect(heatLevel(9)).toBe(3);
+    expect(heatLevel(10)).toBe(4);
+    expect(heatLevel(99)).toBe(4);
   });
 });

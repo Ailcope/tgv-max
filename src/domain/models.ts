@@ -55,41 +55,6 @@ export interface Train {
   seats?: number;
 }
 
-/** Map of `"YYYY-MM-DD"` → number of MAX trains that day. */
-export type DailyCounts = Record<string, number>;
-
-/** Aggregated availability toward one destination on a specific date. */
-export interface DestinationAvailability {
-  destination: string;
-  trains: number;
-  firstDeparture: string;
-  fastestMinutes: number;
-  list: Train[];
-}
-
-/** Aggregated availability from one origin toward a destination on a specific date. */
-export interface OriginAvailability {
-  origin: string;
-  trains: number;
-  firstDeparture: string;
-  fastestMinutes: number;
-  list: Train[];
-}
-
-/** Aggregated availability toward one destination over the whole window. */
-export interface RangeDestination {
-  destination: string;
-  trains: number;
-  days: number;
-}
-
-/** Aggregated availability from one origin over the whole window. */
-export interface RangeOrigin {
-  origin: string;
-  trains: number;
-  days: number;
-}
-
 /**
  * Remaining MAX seats for one O/D on one date, as published by the official
  * MAX Planner. The open dataset only says « there was a seat at export time »;
@@ -108,7 +73,6 @@ export interface DaySeats {
   ratio: number;
   /** Seats left, per train number. */
   byTrain: Record<string, number>;
+  /** Instant de la mesure côté SNCF, en millisecondes. */
+  at?: number;
 }
-
-/** Map of `"YYYY-MM-DD"` → remaining seats that day. */
-export type SeatsByDate = Record<string, DaySeats>;

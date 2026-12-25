@@ -1,6 +1,6 @@
 **Français** | [English](README.en.md) | [中文](README.zh-CN.md)
 
-# 🚄 TGV MAX Planner
+# TGV MAX Planner
 
 Un site pour **planifier ses voyages avec un abonnement TGV MAX**, construit sur les
 [données ouvertes SNCF « tgvmax »](https://ressources.data.sncf.com/explore/dataset/tgvmax/).
@@ -10,21 +10,21 @@ Le jeu de données brut liste, pour chaque train des ~30 prochains jours, s'il r
 lisible tel quel. Ce site le retourne du point de vue du voyageur, dont l'atout principal
 est la **flexibilité** (voyages illimités).
 
-> ⏱️ Les données ne sont **pas temps réel** : la SNCF exporte le jeu de données **une fois
-> par jour** (tôt le matin). Une place affichée « OUI » a pu être réservée entre-temps ;
-> l'app affiche l'horodatage du dernier export et renvoie vers SNCF Connect pour confirmer.
+> Le jeu de données n'est exporté qu'**une fois par jour**, et il marque « complets »
+> beaucoup de trains qui ont encore des places. Le site vérifie donc les places **en
+> direct** auprès du MAX Planner officiel, par un petit relais (`ops/freeplaces-relay/`).
+> Sans relais, il s'en remet au jeu de données et le dit.
 
 ## Fonctionnalités
 
-| Onglet              | À quoi ça sert                                                                                                                                                                                                         |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 📅 **Calendrier**   | Carte de chaleur des places MAX sur 30 jours pour un trajet A → B. Clic sur un jour → les trains.                                                                                                                      |
-| 🧭 **Où aller ?**  | Destinations avec place MAX **depuis** une gare, ou départs menant **vers** une gare choisie, à une date (aujourd'hui / demain / week-end / 🎲). Affiche la **fréquentation** de chaque gare ; tri « les plus fréquentées » ou « les plus confidentielles ». |
-| 🔀 **Correspondances** | Quand le direct est complet : itinéraires en **2 à 4 trains** (jusqu'à 3 correspondances), temps de correspondance réglable, **trains de nuit** 🌙 signalés (arrivée J+1). |
-| 🗺️ **Carte**        | Destinations posées sur le **vrai réseau ferré SNCF coloré par vitesse** : les **LGV** ressortent en rose, les lignes classiques en bleu.                                                                              |
-| 🔁 **Aller-retour** | Allers-retours dans la journée (temps min. sur place) ou week-ends, places MAX dans les deux sens, filtres horaires, mini-carte de l'axe.                                                                              |
+| Écran            | À quoi ça sert                                                                                                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Trajet**       | Les 31 jours réservables d'un trajet, vérifiés en direct jour après jour, puis les trains du jour choisi. Sans direct, la recherche passe aux correspondances (jusqu'à 3). |
+| **Où partir**    | Tout ce qui part d'une gare, ou y mène, un jour donné : en liste, sur la carte du réseau ferré, ou gare par gare sur 31 jours.                                             |
+| **Aller-retour** | Dans la journée, le week-end, ou entre des dates choisies, avec des places dans les deux sens.                                                                             |
 
-Recherche rapide au clavier : **⌘K / Ctrl+K** (gare de départ, puis destination optionnelle).
+L'adresse de la page porte la recherche : elle se partage et se met en favori. Les liens
+d'avant la refonte (`#calendar`, `#connections`, `#map`…) ouvrent l'écran équivalent.
 
 ## Démarrer
 
@@ -63,11 +63,13 @@ src/
   main.ts                 point de composition (câble le graphe de dépendances)
   config.ts               constantes (endpoints, liens)
   app/
-    App.ts                coquille : layout, routage par onglets (hash), bandeau fraîcheur
+    App.ts                coquille : en-tête, navigation, adresse de la page
   domain/                 cœur métier — PUR (types + règles, sans DOM/fetch)
-    models.ts             Station, Train, DestinationAvailability…
+    models.ts             Station, Train, DaySeats
     time.ts               durées (gère le passage de minuit)
-    availability.ts       niveaux de heatmap + agrégation par destination
+    liveDates.ts            vérification en direct des 31 jours
+    liveJourneys.ts         correspondances confirmées en direct
+    connections.ts          recherche d'itinéraires
     roundtrip.ts          algos aller-retour jour / week-end
   data/                   accès aux données
     SncfApiClient.ts      client typé OpenDataSoft (fetch injecté, pagination)
@@ -77,9 +79,9 @@ src/
     railNetwork.ts        chargement du GeoJSON réseau ferré (lazy, caché)
   ui/                     présentation
     dom.ts                helpers DOM typés (el/clear/field/select)
-    components/           StationPicker, trains, états, drapeaux
-    map/                  MapKit (Leaflet) + railLayer (couleur par vitesse)
-    views/                CalendarView, DestinationsView, MapView, RoundtripView
+    components/           tableau de gare, calendrier, sélecteur de gare, filtres
+    map/                  StationMap (Leaflet, chargé à l'ouverture de la carte)
+    views/                TripView, ExploreView, RoundtripView
   lib/                    utilitaires transverses (dates, format, texte)
   assets/data/            stations.json (généré)
 public/railnet.geojson    réseau ferré simplifié (généré)
@@ -126,5 +128,5 @@ npm run data:railnet    # -> public/railnet.geojson
 - **Gares** : coordonnées + UIC via [trainline-eu/stations](https://github.com/trainline-eu/stations) ;
   **fréquentation** via [frequentation-gares](https://ressources.data.sncf.com/explore/dataset/frequentation-gares/) (jointure UIC).
 - **Réseau ferré & vitesses** : [vitesse-maximale-nominale-sur-ligne](https://ressources.data.sncf.com/explore/dataset/vitesse-maximale-nominale-sur-ligne/)
-  (géométrie simplifiée Douglas-Peucker). Calque optionnel [OpenRailwayMap](https://www.openrailwaymap.org/).
+  (géométrie simplifiée Douglas-Peucker).
 - Projet **non officiel**, sans lien avec la SNCF.

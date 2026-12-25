@@ -51,9 +51,12 @@ Le bulletin quotidien (`ops/watch.py`, cron 07:15) et sa configuration sont déc
 
 ## 6. Le direct
 
-Le jeu ouvert (exporté vers 06:25) marque « complets » des trains qui ont des places. Deux vues confirment donc les trains auprès du relais :
+Le jeu ouvert (exporté vers 06:25) marque « complets » des trains qui ont des places, sur toute la fenêtre. Le site confirme donc les trains auprès du relais, de J à J+30 :
 
-1. Correspondances : la date cherchée, sur toute la fenêtre de réservation (`LIVE_DAYS`, J à J+30).
-2. Calendrier : aujourd'hui, demain et après-demain seulement (`CALENDAR_LIVE_DAYS`), parce qu'il charge toutes ses dates d'un coup.
+1. Trajet : les 31 jours du calendrier (un appel par jour et par couple de gares), puis jusqu'à 40 appels pour une recherche avec correspondance.
+2. Où partir : les 12 premières gares affichées, puis chaque gare qu'on ouvre. La carte et le tableau « 31 jours » s'appuient sur le jeu ouvert et le disent.
+3. Aller-retour : les jours utiles à la formule, dans les deux sens.
 
-Au-delà, ou si le relais tombe (trois échecs de suite coupent les appels pour la session), elles retombent sur l'open data. Le relais ne traite qu'une requête à la fois : une recherche de correspondances en direct fait au plus 40 appels. Le service worker passe `/freeplaces/` réseau d'abord, pour ne jamais servir une réponse périmée.
+Une journée non vérifiée est signalée comme telle, jamais annoncée « complète ». Trois échecs de suite coupent les appels une minute. Après un 429 ou un 503, un seul appel réessaie à la fois. Le relais ne traite qu'une requête à la fois et garde ses réponses 20 minutes ; le navigateur aussi. Le service worker ne garde jamais `/freeplaces/`.
+
+La limite de débit nginx (`location /freeplaces/`, conf hors dépôt : `/opt/tgvmax/nginx.conf`) doit laisser passer une rafale d'au moins 60 appels par visiteur, sinon le calendrier se remplit au compte-gouttes.

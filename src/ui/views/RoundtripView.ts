@@ -1,8 +1,10 @@
-import * as L from "leaflet";
+import type { FreePlacesRepository } from "@/data/FreePlacesRepository";
 import type { StationRepository } from "@/data/StationRepository";
 import type { TgvmaxRepository } from "@/data/TgvmaxRepository";
+import { confirmDates } from "@/domain/liveDates";
+import { stillToCome } from "@/domain/hours";
+import type { Verifier } from "@/domain/liveJourneys";
 import type { Train } from "@/domain/models";
-import { planJourneys, transferWaits, type Journey } from "@/domain/connections";
 import {
   asJourney,
   datesBetween,
@@ -12,621 +14,401 @@ import {
   planWeekends,
   type TrainsByDate,
 } from "@/domain/roundtrip";
-import { durationMinutes, formatDuration, hhmmToMinutes } from "@/domain/time";
-import { addDays, DOWS, frDate, frDateLong, iso, parseISO, today } from "@/lib/dates";
+import { formatDuration, hhmmToMinutes } from "@/domain/time";
+import { addDays, frDateFull, iso, today } from "@/lib/dates";
 import { Latest } from "@/lib/latest";
+import { pref, setPref } from "@/lib/prefs";
 import { prettyStation } from "@/lib/text";
+import { createBoard, messageRow, pendingRows, trainRow } from "../components/board";
+import { createFilters } from "../components/filters";
 import { rememberedSelect } from "../components/options";
+import { segmented } from "../components/segmented";
 import { StationPair } from "../components/StationPair";
-import { empty, errorState, loading, skeleton } from "../components/states";
-import { axisBadge, legReserveLink, transferRow } from "../components/trains";
-import { button, clear, el, field } from "../dom";
-import { createMap, destIcon, type MapHandle, originIcon } from "../map/MapKit";
+import { WINDOW_DAYS, windowDates } from "../components/windowCalendar";
+import { el, field } from "../dom";
 import type { View } from "./View";
 
-/** Same-day round trips and weekend getaways with MAX seats both ways. */
+type Formula = "day" | "weekend" | "dates";
+const FORMULAS: Formula[] = ["day", "weekend", "dates"];
+
+/** Combinaisons montrées en mode « Mes dates » : au-delà, on ne choisit plus. */
+const MAX_COMBOS = 30;
+
+/** « Aller-retour » : les jours où il reste des places dans les deux sens. */
 export class RoundtripView implements View {
-  readonly id = "roundtrip";
+  readonly id = "aller-retour";
   readonly label = "Aller-retour";
-  readonly emoji = "🔁";
-  readonly hint = "journée & week-end";
   readonly element: HTMLElement;
   onStateChange?: () => void;
 
   private readonly pair: StationPair;
-  private readonly modeSelect: HTMLSelectElement;
-  private readonly staySelect: HTMLSelectElement;
-  private readonly earlySelect: HTMLSelectElement;
-  private readonly lateSelect: HTMLSelectElement;
-  private readonly departFrom: HTMLInputElement;
-  private readonly departTo: HTMLInputElement;
-  private readonly returnFrom: HTMLInputElement;
-  private readonly returnTo: HTMLInputElement;
-  private readonly nightsSelect: HTMLSelectElement;
-  private readonly viaSelect: HTMLSelectElement;
-  private readonly summary = el("div", { class: "summary" });
-  private readonly mapEl = el("div", { class: "map map-sm" });
-  private readonly out = el("div", { class: "rt-list" });
-  private readonly handle: MapHandle;
-  private loaded = false;
-  /** Deux recherches peuvent se croiser : seule la dernière écrit à l'écran. */
+  private readonly formula;
+  private readonly stay: HTMLSelectElement;
+  private readonly nights: HTMLSelectElement;
+  private readonly early: HTMLSelectElement;
+  private readonly late: HTMLSelectElement;
+  private readonly range: Record<"outFrom" | "outTo" | "backFrom" | "backTo", HTMLInputElement>;
+  private readonly rangeBox: HTMLElement;
+  private readonly stayField: HTMLElement;
+  private readonly nightsField: HTMLElement;
+  private readonly filters;
+  private readonly board = createBoard();
+  private out: TrainsByDate = {};
+  private back: TrainsByDate = {};
+  /** Journées encore à vérifier, et journées restées sans réponse. */
+  private pending = 0;
+  private unverified = 0;
+  private started = false;
   private readonly latest = new Latest();
 
   constructor(
     private readonly repo: TgvmaxRepository,
-    private readonly stations: StationRepository,
+    stations: StationRepository,
+    private readonly freePlaces: FreePlacesRepository,
   ) {
-    this.pair = new StationPair(stations, {
-      fromPlaceholder: "ex. Paris",
-      toPlaceholder: "ex. Bordeaux",
-      fromValue: "PARIS (intramuros)",
-      toValue: "BORDEAUX ST JEAN",
-      onChange: () => void this.run(),
-    });
-
-    this.modeSelect = rememberedSelect(
-      "allerRetour.formule",
+    this.pair = new StationPair(stations, { onChange: () => void this.run() });
+    this.formula = segmented<Formula>(
+      "Formule",
       [
-        ["day", "Aller-retour dans la journée"],
-        ["weekend", "Escapade de week-end"],
+        ["day", "Journée"],
+        ["weekend", "Week-end"],
         ["dates", "Mes dates"],
       ],
-      "day",
-      () => {
-        this.toggleFields();
+      pref("allerRetour.formule", "day", FORMULAS) as Formula,
+      (value) => {
+        setPref("allerRetour.formule", value);
         void this.run();
       },
     );
-    // Bornes du mode « Mes dates ». Deux intervalles plutôt que deux dates
-    // fermes : on part rarement un jour précis, on part « dans ces eaux-là ».
-    this.departFrom = dateInput(iso(today()), () => void this.run());
-    this.departTo = dateInput(iso(addDays(today(), 7)), () => void this.run());
-    this.returnFrom = dateInput(iso(addDays(today(), 2)), () => void this.run());
-    this.returnTo = dateInput(iso(addDays(today(), 10)), () => void this.run());
-    this.nightsSelect = rememberedSelect(
+    this.stay = rememberedSelect(
+      "allerRetour.surPlace",
+      [
+        ["180", "3 h au moins"],
+        ["240", "4 h au moins"],
+        ["300", "5 h au moins"],
+        ["360", "6 h au moins"],
+        ["480", "8 h au moins"],
+      ],
+      "240",
+      () => this.render(),
+    );
+    this.nights = rememberedSelect(
       "allerRetour.nuits",
       [
         ["0", "Peu importe"],
-        ["1", "≥ 1 nuit"],
-        ["2", "≥ 2 nuits"],
-        ["3", "≥ 3 nuits"],
+        ["1", "1 nuit au moins"],
+        ["2", "2 nuits au moins"],
+        ["3", "3 nuits au moins"],
       ],
       "0",
-      () => void this.run(),
+      () => this.render(),
     );
-    // Les correspondances demandent le dump complet des trains de chaque
-    // journée : c'est lourd, on ne l'active donc que sur des dates choisies.
-    this.viaSelect = rememberedSelect(
-      "allerRetour.via",
-      [
-        ["1", "Trajets directs"],
-        ["2", "Jusqu'à 1 correspondance"],
-        ["3", "Jusqu'à 2 correspondances"],
-      ],
-      "1",
-      () => void this.run(),
-    );
-    this.staySelect = rememberedSelect(
-      "allerRetour.surPlace",
-      [
-        ["180", "≥ 3h sur place"],
-        ["240", "≥ 4h sur place"],
-        ["300", "≥ 5h sur place"],
-        ["360", "≥ 6h sur place"],
-        ["480", "≥ 8h sur place"],
-      ],
-      "240",
-      () => void this.run(),
-    );
-    this.earlySelect = rememberedSelect(
+    this.early = rememberedSelect(
       "allerRetour.pasAvant",
       [
         ["0", "Peu importe"],
-        ["360", "dès 6h"],
-        ["420", "dès 7h"],
-        ["480", "dès 8h"],
-        ["540", "dès 9h"],
-        ["600", "dès 10h"],
+        ["360", "06:00"],
+        ["420", "07:00"],
+        ["480", "08:00"],
+        ["540", "09:00"],
+        ["600", "10:00"],
       ],
       "0",
-      () => void this.run(),
+      () => this.render(),
     );
-    this.lateSelect = rememberedSelect(
+    this.late = rememberedSelect(
       "allerRetour.pasApres",
       [
         ["0", "Peu importe"],
-        ["1080", "avant 18h"],
-        ["1200", "avant 20h"],
-        ["1260", "avant 21h"],
-        ["1320", "avant 22h"],
+        ["1080", "18:00"],
+        ["1200", "20:00"],
+        ["1260", "21:00"],
+        ["1320", "22:00"],
       ],
       "0",
-      () => void this.run(),
+      () => this.render(),
     );
-
-    const controls = el("div", { class: "controls" }, [
-      ...this.pair.nodes,
-      field("Formule", this.modeSelect),
-      field("Sur place", this.staySelect),
-      field("Aller entre le", this.departFrom),
-      field("et le", this.departTo),
-      field("Retour entre le", this.returnFrom),
-      field("et le", this.returnTo),
-      field("Sur place", this.nightsSelect),
-      field("Correspondances", this.viaSelect),
-      field("Aller pas avant", this.earlySelect),
-      field("Retour pas après", this.lateSelect),
-      button("Planifier", "btn-primary", () => void this.run()),
+    const date = (offset: number): HTMLInputElement => {
+      const input = el("input", {
+        type: "date",
+        min: iso(today()),
+        max: iso(addDays(today(), WINDOW_DAYS - 1)),
+        value: iso(addDays(today(), offset)),
+      });
+      input.addEventListener("change", () => void this.run());
+      return input;
+    };
+    this.range = { outFrom: date(0), outTo: date(7), backFrom: date(2), backTo: date(10) };
+    this.rangeBox = el("div", { class: "ranges" }, [
+      field("Aller, du", this.range.outFrom),
+      field("au", this.range.outTo),
+      field("Retour, du", this.range.backFrom),
+      field("au", this.range.backTo),
     ]);
-    this.element = el("section", { class: "panel" }, [
-      controls,
-      this.summary,
-      el("div", { class: "map-wrap" }, [this.mapEl]),
-      this.out,
+    this.stayField = field("Temps sur place", this.stay);
+    this.nightsField = field("Nuits sur place", this.nights);
+    this.filters = createFilters([
+      {
+        element: this.stayField,
+        active: () => this.formula.value === "day" && this.stay.value !== "240",
+      },
+      {
+        element: this.nightsField,
+        active: () => this.formula.value === "dates" && this.nights.value !== "0",
+      },
+      { element: field("Aller après", this.early), active: () => this.early.value !== "0" },
+      { element: field("Retour avant", this.late), active: () => this.late.value !== "0" },
     ]);
-    this.handle = createMap(this.mapEl, { zoom: 6 });
-    // Les champs qui dépendent de la formule sont mis en cohérence dès la
-    // construction : celle-ci étant désormais retenue, « Sur place » doit
-    // déjà être masqué quand on repart sur une escapade de week-end.
-    this.toggleFields();
+    this.element = el("section", { class: "view view-round" }, [
+      el("div", { class: "side" }, [
+        el("div", { class: "search" }, [this.pair.element, this.formula.element, this.rangeBox]),
+        this.filters.element,
+      ]),
+      el("div", { class: "main" }, [this.board.element]),
+    ]);
+    this.layout();
+    this.idle();
   }
 
   activate(): void {
-    if (!this.loaded) void this.run();
-    setTimeout(() => this.handle.map.invalidateSize(), 60);
-  }
-
-  /** Chaque formule n'a pas besoin des mêmes réglages : on masque le reste. */
-  private toggleFields(): void {
-    const mode = this.modeSelect.value;
-    const show = (control: HTMLElement, visible: boolean): void => {
-      const wrapper = control.parentElement;
-      if (wrapper) wrapper.style.display = visible ? "" : "none";
-    };
-    show(this.staySelect, mode === "day");
-    const dated = mode === "dates";
-    for (const c of [this.departFrom, this.departTo, this.returnFrom, this.returnTo]) {
-      show(c, dated);
+    if (this.started) return;
+    if (!this.pair.fromValue && !this.pair.toValue) {
+      const [from, to] = pref("trajet.dernier", "").split("|");
+      this.pair.set(from, to);
     }
-    show(this.nightsSelect, dated);
-    show(this.viaSelect, dated);
+    if (this.pair.fromValue && this.pair.toValue) void this.run();
   }
 
-  /** Le trajet et la formule ; les seuils horaires restent des réglages. */
   state(): Record<string, string> {
-    return {
+    const base = {
       from: this.pair.fromValue ?? "",
       to: this.pair.toValue ?? "",
-      formule: this.modeSelect.value,
+      formule: this.formula.value,
+    };
+    if (this.formula.value !== "dates") return base;
+    const { outFrom, outTo, backFrom, backTo } = this.range;
+    return {
+      ...base,
+      aller: `${outFrom.value}_${outTo.value}`,
+      retour: `${backFrom.value}_${backTo.value}`,
     };
   }
 
   restore(params: Record<string, string>): void {
     this.pair.set(params.from, params.to);
-    if (["day", "weekend", "dates"].includes(params.formule)) {
-      this.modeSelect.value = params.formule;
-      this.toggleFields();
+    if (FORMULAS.includes(params.formule as Formula)) {
+      this.formula.value = params.formule as Formula;
     }
-    this.loaded = false; // `activate` relancera la recherche
+    const valid = windowDates();
+    const put = (raw: string | undefined, a: HTMLInputElement, b: HTMLInputElement): void => {
+      const [x, y] = (raw ?? "").split("_");
+      if (valid.includes(x) && valid.includes(y)) [a.value, b.value] = [x, y];
+    };
+    put(params.aller, this.range.outFrom, this.range.outTo);
+    put(params.retour, this.range.backFrom, this.range.backTo);
+    this.started = false; // `activate` relancera la recherche
+  }
+
+  private layout(): void {
+    const formula = this.formula.value;
+    this.rangeBox.hidden = formula !== "dates";
+    this.stayField.hidden = formula !== "day";
+    this.nightsField.hidden = formula !== "dates";
+    this.filters.refresh();
+  }
+
+  private idle(message = "Choisissez une gare de départ et une gare d'arrivée."): void {
+    this.board.title("Aller-retour");
+    this.board.busy(false);
+    this.board.rows(messageRow(message));
+    this.board.note("Trains directs seulement, avec une place MAX à l'aller et au retour.");
+  }
+
+  /** Les journées utiles à la formule : inutile de vérifier un mardi pour un week-end. */
+  private wanted(): { out: string[]; back: string[] } {
+    const dates = windowDates();
+    if (this.formula.value === "day") return { out: dates, back: dates };
+    if (this.formula.value === "weekend") {
+      const dow = (d: string): number => new Date(`${d}T12:00:00`).getDay();
+      return {
+        out: dates.filter((d) => dow(d) === 5 || dow(d) === 6),
+        back: dates.filter((d) => dow(d) === 0 || dow(d) === 1),
+      };
+    }
+    const { outFrom, outTo, backFrom, backTo } = this.range;
+    const inWindow = (d: string): boolean => dates.includes(d);
+    return {
+      out: datesBetween(outFrom.value, outTo.value).filter(inWindow),
+      back: datesBetween(backFrom.value, backTo.value).filter(inWindow),
+    };
   }
 
   private async run(): Promise<void> {
+    this.layout();
+    this.onStateChange?.();
     const from = this.pair.fromValue;
     const to = this.pair.toValue;
     if (!from || !to || from === to) {
       this.latest.cancel();
-      empty(this.summary, "Choisissez deux gares différentes.");
-      clear(this.out);
+      this.started = false;
+      this.idle(from && from === to ? "Choisissez deux gares différentes." : undefined);
       return;
     }
-    this.drawMap(from, to);
+    const wanted = this.wanted();
+    if (!wanted.out.length || !wanted.back.length) {
+      this.latest.cancel();
+      this.idle("Vérifiez vos dates : la fin d'une période doit suivre son début.");
+      return;
+    }
     const isCurrent = this.latest.begin();
-    skeleton(this.out, "rows", 4);
-    clear(this.summary);
-    this.onStateChange?.();
-    if (this.modeSelect.value === "dates") return this.runDated(from, to);
+    this.started = true;
+    this.out = {};
+    this.back = {};
+    this.unverified = 0;
+    this.pending = 1;
+    this.render();
     try {
-      const [outbound, inbound] = await Promise.all([
-        this.repo.directTrains(from, to),
-        this.repo.directTrains(to, from),
-      ]);
-      const early = Number(this.earlySelect.value);
-      const late = Number(this.lateSelect.value);
-      const outByDate = filterMap(
-        groupByDate(outbound),
-        (t) => hhmmToMinutes(t.departure) >= early,
-      );
-      const inByDate = filterMap(
-        groupByDate(inbound),
-        (t) => !late || hhmmToMinutes(t.departure) <= late,
-      );
-      if (!isCurrent()) return; // une recherche plus récente est passée devant
-      this.loaded = true;
-      if (this.modeSelect.value === "day") this.renderDay(from, to, outByDate, inByDate);
-      else this.renderWeekend(from, to, outByDate, inByDate);
+      const [out, back] = (
+        await Promise.all([
+          this.repo.windowTrainsAny(from, to),
+          this.repo.windowTrainsAny(to, from),
+        ])
+      ).map((trains) => groupByDate(stillToCome(trains)));
+      if (!isCurrent()) return;
+      // Dans la journée, un sens sans train condamne l'autre : on ne vérifie rien.
+      const usable = (dates: string[], own: TrainsByDate, other: TrainsByDate): string[] =>
+        dates.filter(
+          (d) => own[d]?.length && (this.formula.value !== "day" || Boolean(other[d]?.length)),
+        );
+      const outDates = usable(wanted.out, out, back);
+      const backDates = usable(wanted.back, back, out);
+      this.pending = outDates.length + backDates.length;
+      this.render();
+      const verifyOn =
+        (date: string): Verifier =>
+        async (o, d) =>
+          (await this.freePlaces.day(o, d, date, isCurrent))?.byTrain ?? null;
+      const confirm = (
+        source: TrainsByDate,
+        dates: string[],
+        target: TrainsByDate,
+      ): Promise<void> =>
+        confirmDates(
+          source,
+          dates,
+          verifyOn,
+          (date, day) => {
+            if (day.trains.length) target[date] = day.trains;
+            if (day.source === "open") this.unverified += 1;
+            this.pending -= 1;
+            this.render();
+          },
+          { alive: isCurrent, concurrency: 2 },
+        );
+      await Promise.all([confirm(out, outDates, this.out), confirm(back, backDates, this.back)]);
     } catch (e) {
       if (!isCurrent()) return;
-      errorState(this.out, (e as Error).message);
+      this.pending = 0;
+      this.board.busy(false);
+      this.board.rows(
+        messageRow("Les données SNCF ne répondent pas.", (e as Error).message, {
+          label: "Réessayer",
+          onClick: () => void this.run(),
+        }),
+      );
     }
   }
 
-  /**
-   * Mode « Mes dates » : l'utilisateur donne une fenêtre d'aller et une fenêtre
-   * de retour, et on cherche les combinaisons, avec correspondances s'il le
-   * demande.
-   */
-  private async runDated(from: string, to: string): Promise<void> {
-    const departDates = datesBetween(this.departFrom.value, this.departTo.value, MAX_DATES);
-    const returnDates = datesBetween(this.returnFrom.value, this.returnTo.value, MAX_DATES);
-    if (!departDates.length || !returnDates.length) {
-      empty(this.summary, "Vérifiez les intervalles de dates : la fin doit suivre le début.");
-      clear(this.out);
-      return;
-    }
-    const maxLegs = Number(this.viaSelect.value);
-    try {
-      const [outbound, inbound] =
-        maxLegs > 1
-          ? await this.datedWithConnections(from, to, departDates, returnDates, maxLegs)
-          : await this.datedDirect(from, to, departDates, returnDates);
-      this.loaded = true;
-      this.renderDated(from, to, outbound, inbound, maxLegs);
-    } catch (e) {
-      errorState(this.out, (e as Error).message);
-    }
-  }
-
-  /** Trajets directs : une requête par sens sur toute la fenêtre, puis découpage. */
-  private async datedDirect(
-    from: string,
-    to: string,
-    departDates: string[],
-    returnDates: string[],
-  ): Promise<[JourneysByDate, JourneysByDate]> {
-    const [out, back] = await Promise.all([
-      this.repo.directTrains(from, to),
-      this.repo.directTrains(to, from),
-    ]);
-    const early = Number(this.earlySelect.value);
-    const late = Number(this.lateSelect.value);
-    return [
-      pickDates(groupByDate(out), departDates, (t) => hhmmToMinutes(t.departure) >= early),
-      pickDates(groupByDate(back), returnDates, (t) => !late || hhmmToMinutes(t.departure) <= late),
-    ];
-  }
-
-  /**
-   * Avec correspondances : il faut tous les trains de chaque journée, pas
-   * seulement ceux de l'O/D. C'est un chargement par date, d'où la fenêtre
-   * volontairement courte et le message d'attente explicite.
-   */
-  private async datedWithConnections(
-    from: string,
-    to: string,
-    departDates: string[],
-    returnDates: string[],
-    maxLegs: number,
-  ): Promise<[JourneysByDate, JourneysByDate]> {
-    const all = [...new Set([...departDates, ...returnDates])].sort().slice(0, MAX_DATES_VIA);
-    loading(
-      this.out,
-      `Chargement des trains de ${all.length} journée${all.length > 1 ? "s" : ""}, ` +
-        "puis recherche des itinéraires…",
+  private render(): void {
+    this.filters.refresh();
+    const from = this.pair.fromValue;
+    const to = this.pair.toValue;
+    if (!this.started || !from || !to) return;
+    const early = Number(this.early.value);
+    const late = Number(this.late.value);
+    const out = keep(this.out, (t) => hhmmToMinutes(t.departure) >= early);
+    const back = keep(this.back, (t) => !late || hhmmToMinutes(t.departure) <= late);
+    const rows =
+      this.formula.value === "day"
+        ? this.dayRows(out, back)
+        : this.formula.value === "weekend"
+          ? this.weekendRows(out, back)
+          : this.datedRows(out, back);
+    const busy = this.pending > 0;
+    this.board.title(`${prettyStation(from)} ⇄ ${prettyStation(to)}`);
+    this.board.busy(busy);
+    const tail = busy
+      ? pendingRows(rows.length ? 1 : 3)
+      : rows.length
+        ? []
+        : [
+            messageRow(
+              "Aucun aller-retour à 0 € avec ces réglages.",
+              "Essayez une autre formule, ou cherchez l'aller et le retour séparément dans Trajet, avec correspondance.",
+            ),
+          ];
+    this.board.rows(...rows, ...tail);
+    this.board.note(
+      busy
+        ? `Vérification en direct, encore ${this.pending} journée${this.pending > 1 ? "s" : ""}…`
+        : this.unverified
+          ? `${this.unverified} journée${this.unverified > 1 ? "s" : ""} sans vérification en direct : il peut manquer des places.`
+          : "Toutes les journées ont été vérifiées en direct.",
     );
-    const days = await Promise.all(
-      all.map(async (d) => [d, await this.repo.allTrainsOn(d)] as const),
-    );
-    const early = Number(this.earlySelect.value);
-    const late = Number(this.lateSelect.value);
-    const outbound: JourneysByDate = {};
-    const inbound: JourneysByDate = {};
-    const opts = {
-      maxLegs,
-      hub: (s: string) => this.stations.hub(s),
-      transferMinutes: (a: string, b: string) => this.stations.transferMinutes(a, b),
-      serves: (e: string, s: string) => this.stations.serves(e, s),
-    };
-    for (const [date, trains] of days) {
-      if (departDates.includes(date)) {
-        const found = planJourneys(trains, from, to, opts).filter(
-          (j) => hhmmToMinutes(j.departure) >= early,
-        );
-        if (found.length) outbound[date] = found;
-      }
-      if (returnDates.includes(date)) {
-        const found = planJourneys(trains, to, from, opts).filter(
-          (j) => !late || hhmmToMinutes(j.departure) <= late,
-        );
-        if (found.length) inbound[date] = found;
-      }
-    }
-    return [outbound, inbound];
   }
 
-  private renderDated(
-    from: string,
-    to: string,
-    outbound: JourneysByDate,
-    inbound: JourneysByDate,
-    maxLegs: number,
-  ): void {
-    const trips = planDatedTrips(outbound, inbound, {
-      minNights: Number(this.nightsSelect.value),
-    });
-    clear(this.summary).appendChild(
-      el("div", {
-        class: "sum-line",
-        html:
-          `Aller-retour <b>${prettyStation(from)}</b> ⇄ <b>${prettyStation(to)}</b> sur vos dates · ` +
-          (trips.length
-            ? `<span class="ok">${trips.length} combinaison${trips.length > 1 ? "s" : ""}</span>`
-            : `<span class="ko">aucune combinaison</span> avec place MAX dans les deux sens`) +
-          (maxLegs > 1 ? " · correspondances autorisées" : " · trajets directs"),
-      }),
+  private dayRows(out: TrainsByDate, back: TrainsByDate): HTMLElement[] {
+    return planDayTrips(out, back, Number(this.stay.value)).map((t) =>
+      group(frDateFull(t.date), `${formatDuration(t.stayMinutes)} sur place`, [
+        trainRow(t.outbound, t.date, "Aller"),
+        trainRow(t.back, t.date, "Retour"),
+      ]),
     );
-    clear(this.out);
-    if (!trips.length) {
-      empty(
-        this.out,
-        maxLegs > 1
-          ? "Rien sur ces dates, même en changeant de train. Élargissez les fenêtres."
-          : "Rien en direct sur ces dates. Essayez d'autoriser les correspondances.",
-      );
-      return;
-    }
-    for (const t of trips) {
-      this.out.appendChild(
-        el("div", { class: "rt-card" }, [
-          el("div", { class: "rt-date" }, [
-            el("b", { text: `${frDate(t.departDate)} → ${frDate(t.returnDate)}` }),
-            el("span", {
-              class: "rt-stay",
-              text: t.nights
-                ? `${t.nights} nuit${t.nights > 1 ? "s" : ""} sur place`
-                : "dans la journée",
-            }),
-          ]),
-          el("div", { class: "rt-legs" }, [
-            journeyBlock("Aller", from, to, t.outbound, t.departDate),
-            journeyBlock("Retour", to, from, t.back, t.returnDate),
-          ]),
-        ]),
-      );
-    }
   }
 
-  private renderDay(
-    from: string,
-    to: string,
-    outByDate: TrainsByDate,
-    inByDate: TrainsByDate,
-  ): void {
-    const trips = planDayTrips(outByDate, inByDate, Number(this.staySelect.value));
-    clear(this.summary).appendChild(
-      el("div", {
-        class: "sum-line",
-        html:
-          `Aller-retour <b>${prettyStation(from)}</b> ⇄ <b>${prettyStation(to)}</b> dans la journée · ` +
-          (trips.length
-            ? `<span class="ok">${trips.length} jour${trips.length > 1 ? "s" : ""}</span> possible${trips.length > 1 ? "s" : ""}`
-            : `<span class="ko">aucune journée possible</span> avec ce temps sur place`),
-      }),
+  private weekendRows(out: TrainsByDate, back: TrainsByDate): HTMLElement[] {
+    const list = (dates: string[], by: TrainsByDate, what: string): HTMLElement[] =>
+      dates.flatMap((d) =>
+        (by[d] ?? []).map((t) => trainRow(t, d, `${what} ${frDateFull(d).split(" ")[0]}`)),
+      );
+    return planWeekends(out, back, today()).map((w) =>
+      group(`Week-end du ${frDateFull(w.saturday)}`, "", [
+        ...list(w.departDates, out, "Aller"),
+        ...list(w.returnDates, back, "Retour"),
+      ]),
     );
-    clear(this.out);
-    if (!trips.length) {
-      empty(
-        this.out,
-        "Aucun aller-retour MAX dans la journée. Réduisez le temps sur place ou changez de destination.",
-      );
-      return;
-    }
-    for (const t of trips) {
-      this.out.appendChild(
-        el("div", { class: "rt-card" }, [
-          el("div", { class: "rt-date" }, [
-            el("b", { text: frDateLong(t.date) }),
-            el("span", { class: "rt-stay", text: `${formatDuration(t.stayMinutes)} sur place` }),
-          ]),
-          el("div", { class: "rt-legs" }, [
-            leg("Aller", from, to, t.outbound, t.date),
-            leg("Retour", to, from, t.back, t.date),
-          ]),
-        ]),
-      );
-    }
   }
 
-  private renderWeekend(
-    from: string,
-    to: string,
-    outByDate: TrainsByDate,
-    inByDate: TrainsByDate,
-  ): void {
-    const combos = planWeekends(outByDate, inByDate, today());
-    clear(this.summary).appendChild(
-      el("div", {
-        class: "sum-line",
-        html:
-          `Escapades de week-end <b>${prettyStation(from)}</b> ⇄ <b>${prettyStation(to)}</b> · ` +
-          (combos.length
-            ? `<span class="ok">${combos.length} week-end${combos.length > 1 ? "s" : ""}</span> jouable${combos.length > 1 ? "s" : ""}`
-            : `<span class="ko">aucun week-end</span> avec place MAX dans les deux sens`),
-      }),
-    );
-    clear(this.out);
-    if (!combos.length) {
-      empty(
-        this.out,
-        "Aucun week-end MAX aller-retour sur la fenêtre. Essayez une autre destination.",
+  private datedRows(out: TrainsByDate, back: TrainsByDate): HTMLElement[] {
+    const journeys = (by: TrainsByDate): Record<string, ReturnType<typeof asJourney>[]> =>
+      Object.fromEntries(Object.entries(by).map(([d, list]) => [d, list.map(asJourney)]));
+    return planDatedTrips(journeys(out), journeys(back), { minNights: Number(this.nights.value) })
+      .slice(0, MAX_COMBOS)
+      .map((t) =>
+        group(
+          `${frDateFull(t.departDate)} → ${frDateFull(t.returnDate)}`,
+          t.nights ? `${t.nights} nuit${t.nights > 1 ? "s" : ""}` : "dans la journée",
+          [
+            trainRow(t.outbound.legs[0], t.departDate, "Aller"),
+            trainRow(t.back.legs[0], t.returnDate, "Retour"),
+          ],
+        ),
       );
-      return;
-    }
-    for (const c of combos) {
-      this.out.appendChild(
-        el("div", { class: "rt-card" }, [
-          el("div", { class: "rt-date" }, [el("b", { text: `Week-end du ${frDate(c.saturday)}` })]),
-          weekendGroup("Aller", from, to, collect(c.departDates, outByDate)),
-          weekendGroup("Retour", to, from, collect(c.returnDates, inByDate)),
-        ]),
-      );
-    }
-  }
-
-  private drawMap(from: string, to: string): void {
-    const a = this.stations.get(from);
-    const b = this.stations.get(to);
-    this.handle.routes.clearLayers();
-    this.handle.markers.clearLayers();
-    if (!a || !b) return;
-    const pa: L.LatLngTuple = [a.lat, a.lon];
-    const pb: L.LatLngTuple = [b.lat, b.lon];
-    L.marker(pa, { icon: originIcon() })
-      .addTo(this.handle.markers)
-      .bindTooltip(`${prettyStation(from)} · départ`, { direction: "top" });
-    L.marker(pb, { icon: destIcon() })
-      .addTo(this.handle.markers)
-      .bindTooltip(`${prettyStation(to)} · arrivée`, { direction: "top" });
-    this.handle.map.fitBounds([pa, pb], { padding: [50, 50], maxZoom: 9 });
-    setTimeout(() => this.handle.map.invalidateSize(), 30);
   }
 }
 
-/** Keep only trains matching `pred` per date; drop emptied dates. */
-function filterMap(map: TrainsByDate, pred: (t: Train) => boolean): TrainsByDate {
-  const out: TrainsByDate = {};
-  for (const [date, list] of Object.entries(map)) {
-    const kept = list.filter(pred);
-    if (kept.length) out[date] = kept;
-  }
-  return out;
+/** Un aller-retour : son titre, puis ses trains. */
+function group(title: string, aside: string, rows: HTMLElement[]): HTMLElement {
+  return el("li", { class: "row-group" }, [
+    el("h3", {}, [title, aside ? el("small", { text: aside }) : null]),
+    el("ul", {}, rows),
+  ]);
 }
 
-/** Flatten several dates' trains into `[date, train]` pairs, sorted. */
-function collect(dates: string[], byDate: TrainsByDate): [string, Train][] {
-  const rows: [string, Train][] = [];
-  for (const d of dates) for (const t of byDate[d] ?? []) rows.push([d, t]);
-  return rows.sort(
-    (a, b) => a[0].localeCompare(b[0]) || a[1].departure.localeCompare(b[1].departure),
+function keep(map: TrainsByDate, pred: (t: Train) => boolean): TrainsByDate {
+  return Object.fromEntries(
+    Object.entries(map)
+      .map(([d, list]) => [d, list.filter(pred)] as const)
+      .filter(([, list]) => list.length),
   );
-}
-
-function leg(label: string, a: string, b: string, t: Train, date: string): HTMLElement {
-  return el("div", { class: "rt-leg" }, [
-    el("span", { class: `rt-tag${label === "Retour" ? " tag-ret" : ""}`, text: label }),
-    el("span", { class: "rt-od", text: `${prettyStation(a)} → ${prettyStation(b)}` }),
-    el("span", { class: "rt-time", html: `<b>${t.departure}</b> → <b>${t.arrival}</b>` }),
-    el("span", { class: "t-dur", text: formatDuration(durationMinutes(t.departure, t.arrival)) }),
-    axisBadge(t.axis),
-    el("span", { class: "t-no", text: `n°${t.trainNo}` }),
-    legReserveLink(t, date),
-  ]);
-}
-
-function weekendGroup(label: string, a: string, b: string, rows: [string, Train][]): HTMLElement {
-  const group = el("div", { class: "wk-group" }, [
-    el("div", { class: "wk-lab" }, [
-      el("span", { class: `rt-tag${label === "Retour" ? " tag-ret" : ""}`, text: label }),
-      el("span", { class: "rt-od", text: `${prettyStation(a)} → ${prettyStation(b)}` }),
-    ]),
-  ]);
-  for (const [date, t] of rows) {
-    const d = parseISO(date);
-    group.appendChild(
-      el("div", { class: "train" }, [
-        el("span", { class: "wk-day", text: `${DOWS[d.getDay()]} ${d.getDate()}` }),
-        el("span", {
-          class: "t-time",
-          html: `<b>${t.departure}</b><span class="arrow"> → </span><b>${t.arrival}</b>`,
-        }),
-        el("span", {
-          class: "t-dur",
-          text: formatDuration(durationMinutes(t.departure, t.arrival)),
-        }),
-        axisBadge(t.axis),
-        el("span", { class: "t-no", text: `n°${t.trainNo}` }),
-        legReserveLink(t, date),
-      ]),
-    );
-  }
-  return group;
-}
-
-/** Fenêtre maximale d'un intervalle de dates, et sa version « avec correspondances ». */
-const MAX_DATES = 31;
-/** Un chargement complet par journée : au-delà, l'attente n'est plus tenable. */
-const MAX_DATES_VIA = 8;
-
-/** Trajets groupés par date, comme {@link TrainsByDate} mais après recherche. */
-type JourneysByDate = Record<string, Journey[]>;
-
-/**
- * Restreint des trains groupés par date aux seules dates voulues, en appliquant
- * un filtre horaire, et les convertit en trajets à une jambe.
- */
-function pickDates(
-  byDate: TrainsByDate,
-  dates: string[],
-  keep: (t: Train) => boolean,
-): JourneysByDate {
-  const out: JourneysByDate = {};
-  for (const date of dates) {
-    const kept = (byDate[date] ?? []).filter(keep);
-    if (kept.length) out[date] = kept.map(asJourney);
-  }
-  return out;
-}
-
-/** Un `<input type="date">` borné à aujourd'hui, relié à un gestionnaire. */
-function dateInput(value: string, onChange: () => void): HTMLInputElement {
-  const input = el("input", { class: "date-input", type: "date", min: iso(today()), value });
-  input.addEventListener("change", onChange);
-  return input;
-}
-
-/** Un sens du voyage : le trajet complet, correspondances détaillées. */
-function journeyBlock(label: string, a: string, b: string, j: Journey, date: string): HTMLElement {
-  const summary = el("div", { class: "rt-leg" }, [
-    el("span", { class: `rt-tag${label === "Retour" ? " tag-ret" : ""}`, text: label }),
-    el("span", { class: "rt-od", text: `${prettyStation(a)} → ${prettyStation(b)}` }),
-    el("span", {
-      class: "rt-time",
-      html: `<b>${j.departure}</b> → <b>${j.arrival}</b>${j.arrivesNextDay ? ' <span class="t-j1">J+1</span>' : ""}`,
-    }),
-    el("span", { class: "t-dur", text: formatDuration(j.totalMinutes) }),
-    el("span", {
-      class: "jy-transfers" + (j.transfers ? "" : " jy-direct"),
-      text: j.transfers ? `${j.transfers} corresp.` : "direct",
-    }),
-  ]);
-  const block = el("div", { class: "rt-leg-group" }, [summary]);
-  // Un direct se réserve depuis sa ligne de résumé ; sur une correspondance,
-  // c'est chaque train qui porte son lien, un billet MAX par jambe.
-  if (!j.transfers) {
-    summary.appendChild(legReserveLink(j.legs[0], date));
-    return block;
-  }
-  const waits = transferWaits(j);
-  j.legs.forEach((t, i) => {
-    if (i > 0) block.appendChild(transferRow(j.legs[i - 1], t, waits[i - 1]));
-    block.appendChild(
-      el("div", { class: "train" }, [
-        el("span", {
-          class: "t-od",
-          text: `${prettyStation(t.origin)} → ${prettyStation(t.destination)}`,
-        }),
-        el("span", {
-          class: "t-time",
-          html: `<b>${t.departure}</b><span class="arrow"> → </span><b>${t.arrival}</b>`,
-        }),
-        el("span", {
-          class: "t-dur",
-          text: formatDuration(durationMinutes(t.departure, t.arrival)),
-        }),
-        axisBadge(t.axis),
-        el("span", { class: "t-no", text: `n°${t.trainNo}` }),
-        legReserveLink(t, date),
-      ]),
-    );
-  });
-  return block;
 }

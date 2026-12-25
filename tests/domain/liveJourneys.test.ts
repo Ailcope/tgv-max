@@ -266,3 +266,49 @@ describe("confirmDay", () => {
     expect(res.trains.map((t) => t.trainNo)).toEqual(["2", "3", "4"]);
   });
 });
+
+describe("planLiveJourneys, ce qu'il promet", () => {
+  it("ne se dit pas complet quand un couple n'a pas pu être vérifié", async () => {
+    const day = [
+      train("1", ["A", "Z"], "08:00", "09:00"),
+      train("2", ["A", "B"], "10:00", "11:00"),
+      train("3", ["B", "Z"], "12:00", "13:00"),
+    ];
+    const { verify } = fakeVerifier({ "A>Z": {}, "A>B": null, "B>Z": null });
+    const res = await planLiveJourneys(day, "A", "Z", {}, verify);
+    expect(res.journeys).toEqual([]);
+    expect(res.failed).toBe(false);
+    expect(res.complete).toBe(false);
+  });
+
+  it("rend un trajet confirmé même si un candidat non vérifié ferait mieux", async () => {
+    // Le budget suffit pour A>B et B>Z. Le détour par C, jamais vérifié, part plus
+    // tard et arrive plus tôt que 3-4 : il ne doit pas le faire disparaître.
+    const day = [
+      train("1", ["A", "B"], "06:00", "07:00"),
+      train("2", ["B", "Z"], "07:30", "08:30"),
+      train("3", ["A", "B"], "10:00", "11:00"),
+      train("4", ["B", "Z"], "11:30", "13:00"),
+      train("5", ["A", "C"], "10:30", "11:00"),
+      train("6", ["C", "Z"], "11:30", "12:30"),
+    ];
+    const { verify } = fakeVerifier({ "A>B": { "1": 2, "3": 2 }, "B>Z": { "2": 2, "4": 2 } });
+    const res = await planLiveJourneys(day, "A", "Z", {}, verify, { budget: 2 });
+    expect(res.journeys.map((j) => j.legs.map((l) => l.trainNo))).toEqual([
+      ["1", "2"],
+      ["3", "4"],
+    ]);
+    expect(res.complete).toBe(false);
+  });
+
+  it("s'arrête quand la recherche est abandonnée", async () => {
+    const day = [
+      train("1", ["A", "Z"], "08:00", "09:00"),
+      train("2", ["A", "B"], "10:00", "11:00"),
+      train("3", ["B", "Z"], "12:00", "13:00"),
+    ];
+    const { verify, calls } = fakeVerifier({});
+    await planLiveJourneys(day, "A", "Z", {}, verify, { alive: () => calls.length < 1 });
+    expect(calls).toEqual(["A>Z"]);
+  });
+});

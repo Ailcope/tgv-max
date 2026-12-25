@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { FreePlacesRepository, parseRetryAfter } from "@/data/FreePlacesRepository";
-import type { Train } from "@/domain/models";
 
 const BASE = "https://relais.exemple.fr";
 
@@ -19,19 +18,6 @@ function jsonResponse(
 }
 
 const GOOD = { proposals: [{ num: "1", count: 9 }], ratio: 0.5 };
-
-function train(trainNo: string): Train {
-  return {
-    date: "2026-09-07",
-    trainNo,
-    departure: "06:20",
-    arrival: "08:22",
-    axis: "SUD EST",
-    origin: "PARIS (intramuros)",
-    destination: "LYON (intramuros)",
-    hasMaxSeat: true,
-  };
-}
 
 describe("FreePlacesRepository", () => {
   it("est inactif sans relais configuré, et ne fait aucun appel", async () => {
@@ -92,35 +78,6 @@ describe("FreePlacesRepository", () => {
     expect(repo.enabled).toBe(false);
     await repo.day("FRPLY", "FRLPD", "2026-09-10");
     expect(fetchFn).toHaveBeenCalledTimes(3);
-  });
-
-  it("range ignore les journées en échec sans perdre les autres", async () => {
-    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).includes("2026-09-08")) return jsonResponse({}, false, 500);
-      return jsonResponse({ proposals: [{ num: "1", count: 9 }], ratio: 0.5 });
-    });
-    const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
-    const out = await repo.range("FRPLY", "FRLPD", ["2026-09-07", "2026-09-08", "2026-09-09"]);
-    expect(Object.keys(out).sort()).toEqual(["2026-09-07", "2026-09-09"]);
-  });
-
-  it("attache les places aux trains par numéro, et laisse les autres inconnus", () => {
-    const day = {
-      date: "2026-09-07",
-      seats: 60,
-      trains: 1,
-      minSeats: 60,
-      ratio: 1,
-      byTrain: { "6641": 60 },
-    };
-    const [connu, inconnu] = FreePlacesRepository.attach([train("6641"), train("9999")], day);
-    expect(connu.seats).toBe(60);
-    expect(inconnu.seats).toBeUndefined();
-  });
-
-  it("attach rend la liste telle quelle quand la journée est inconnue", () => {
-    const list = [train("6641")];
-    expect(FreePlacesRepository.attach(list, null)).toBe(list);
   });
 
   describe("relais saturé (429 ou 503)", () => {
@@ -217,6 +174,47 @@ describe("FreePlacesRepository", () => {
         expect(done).toHaveLength(5);
         // FRAAA a eu le jeton, FRBBB tient déjà la file ; FRNEW passe devant le reste.
         expect(done.indexOf("FRNEW")).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("abandonne un appel en attente dont plus personne ne veut", async () => {
+      const fetchFn = vi.fn(async () => jsonResponse({}, false, 429));
+      const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
+      expect(await repo.day("FRPLY", "FRLPD", "2026-09-07", () => false)).toBeNull();
+      expect(fetchFn).toHaveBeenCalledTimes(0);
+    });
+
+    it("redemande une réponse vieille de plus de vingt minutes", async () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      try {
+        const fetchFn = vi.fn(async () => jsonResponse(GOOD));
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        const first = await repo.day("FRPLY", "FRLPD", "2026-09-07");
+        expect(first?.at).toBeGreaterThan(0);
+        await vi.advanceTimersByTimeAsync(19 * 60_000);
+        await repo.day("FRPLY", "FRLPD", "2026-09-07");
+        expect(fetchFn).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        await repo.day("FRPLY", "FRLPD", "2026-09-07");
+        expect(fetchFn).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("après trois pannes de suite, se coupe une minute puis reprend", async () => {
+      vi.useFakeTimers({ now: 1_000_000 });
+      try {
+        const fetchFn = vi.fn(async () => jsonResponse({}, false, 502));
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        for (const d of ["2026-09-07", "2026-09-08", "2026-09-09"]) {
+          await repo.day("FRPLY", "FRLPD", d);
+        }
+        expect(repo.enabled).toBe(false);
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(repo.enabled).toBe(true);
       } finally {
         vi.useRealTimers();
       }

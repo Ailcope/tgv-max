@@ -60,6 +60,10 @@ export function select(
 }
 
 /** A `<button>` with the given class + click handler. */
-export function button(label: string, className: string, onClick: () => void): HTMLButtonElement {
-  return el("button", { class: className, text: label, onclick: onClick });
+export function button(
+  label: string,
+  className: string,
+  onClick: (e: Event) => void,
+): HTMLButtonElement {
+  return el("button", { type: "button", class: className, text: label, onclick: onClick });
 }

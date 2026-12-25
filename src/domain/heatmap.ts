@@ -11,8 +11,6 @@
  * agrégés renvoyés par l'API, sans rien connaître du DOM.
  */
 
-import { addDays, iso, today } from "@/lib/dates";
-
 /** Un comptage brut : une gare, une date, le nombre de trains MAX ce jour-là. */
 export interface StationDateCount {
   station: string;
@@ -32,14 +30,6 @@ export interface HeatRow {
   bestDate: string;
   /** `"YYYY-MM-DD"` → nombre de trains. */
   byDate: Record<string, number>;
-}
-
-/**
- * Les `days` dates de la fenêtre, à partir d'aujourd'hui.
- * La date de départ est injectable pour que les tests ne dépendent pas du jour.
- */
-export function heatDates(days: number, from: Date = today()): string[] {
-  return Array.from({ length: Math.max(0, days) }, (_, i) => iso(addDays(from, i)));
 }
 
 /**
@@ -97,11 +87,13 @@ export function countStations(counts: StationDateCount[], dates: string[]): numb
   return stations.size;
 }
 
-/** Le plus gros compte du tableau, qui sert d'échelle à la légende. */
-export function heatPeak(rows: HeatRow[]): number {
-  let peak = 0;
-  for (const row of rows) {
-    for (const date of Object.keys(row.byDate)) peak = Math.max(peak, row.byDate[date]);
-  }
-  return peak;
+/** Heatmap intensity bucket (0 = none … 4 = 10+ trains) for the calendar. */
+export type HeatLevel = 0 | 1 | 2 | 3 | 4;
+
+export function heatLevel(n: number): HeatLevel {
+  if (n === 0) return 0;
+  if (n <= 2) return 1;
+  if (n <= 5) return 2;
+  if (n <= 9) return 3;
+  return 4;
 }

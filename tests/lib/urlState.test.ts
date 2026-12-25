@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHash, parseHash, sameHash } from "@/lib/urlState";
+import { buildHash, parseHash, sameHash, resolveLegacy } from "@/lib/urlState";
 
 describe("parseHash", () => {
   it("lit un onglet seul", () => {
@@ -68,5 +68,23 @@ describe("sameHash", () => {
 
   it("considère l'ancre vide et l'onglet nu comme équivalents à eux-mêmes", () => {
     expect(sameHash("#map", "#map")).toBe(true);
+  });
+});
+
+describe("resolveLegacy", () => {
+  it("ouvre un lien d'avant la refonte sur l'écran qui porte la recherche", () => {
+    const params = { from: "PARIS NORD", to: "METZ VILLE" };
+    expect(resolveLegacy({ id: "calendar", params })).toEqual({ id: "trajet", params });
+    expect(resolveLegacy({ id: "connections", params }).id).toBe("trajet");
+    expect(resolveLegacy({ id: "roundtrip", params }).id).toBe("aller-retour");
+    expect(resolveLegacy({ id: "map", params: { station: "NANCY" } })).toEqual({
+      id: "explorer",
+      params: { station: "NANCY", vue: "carte" },
+    });
+  });
+
+  it("laisse passer les écrans actuels, et ne confond pas un nom hérité d'Object", () => {
+    expect(resolveLegacy({ id: "trajet", params: {} }).id).toBe("trajet");
+    expect(resolveLegacy({ id: "constructor", params: {} }).id).toBe("constructor");
   });
 });

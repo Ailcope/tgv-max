@@ -77,11 +77,5 @@ export function hourFields(): HTMLElement[] {
     after.value = String(hourFilter.value.after);
     before.value = String(hourFilter.value.before);
   });
-  return [field("Pas avant", after), field("Arrivée avant", before)];
-}
-
-/** Ce qu'affiche un écran quand la plage écarte des trajets. */
-export function hoursNote(hidden: number): string {
-  if (!hidden) return "";
-  return ` · ${hidden} écarté${hidden > 1 ? "s" : ""} par la plage horaire`;
+  return [field("Départ après", after), field("Arrivée avant", before)];
 }

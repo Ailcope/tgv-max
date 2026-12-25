@@ -5,18 +5,11 @@ import { SncfApiClient } from "@/data/SncfApiClient";
 import { StationRepository } from "@/data/StationRepository";
 import { TgvmaxRepository } from "@/data/TgvmaxRepository";
 import { applyTheme, themeChoice } from "@/lib/theme";
-import { CalendarView } from "@/ui/views/CalendarView";
-import { ConnectionsView } from "@/ui/views/ConnectionsView";
-import { DestinationsView } from "@/ui/views/DestinationsView";
-import { HeatmapView } from "@/ui/views/HeatmapView";
-import { MapView } from "@/ui/views/MapView";
+import { ExploreView } from "@/ui/views/ExploreView";
 import { RoundtripView } from "@/ui/views/RoundtripView";
+import { TripView } from "@/ui/views/TripView";
 
-/**
- * Composition root: build the dependency graph and start the app.
- * Everything downstream receives its collaborators via the constructor, so the
- * wiring lives here and nowhere else.
- */
+/** Racine de composition : tout le câblage est ici, et nulle part ailleurs. */
 const root = document.getElementById("app");
 if (!root) throw new Error("Élément #app introuvable");
 
@@ -24,11 +17,8 @@ if (!root) throw new Error("Élément #app introuvable");
 // machine réglée en sombre voit la page basculer sous ses yeux au chargement.
 applyTheme(themeChoice());
 
-const api = new SncfApiClient();
-const trips = new TgvmaxRepository(api);
+const trips = new TgvmaxRepository(new SncfApiClient());
 const stations = new StationRepository();
-// Nombre de places restantes : actif seulement si un relais est configuré
-// (VITE_FREEPLACES_RELAY). Sans lui, les vues affichent ce qu'elles affichaient.
 const freePlaces = new FreePlacesRepository();
 
 /**
@@ -38,25 +28,30 @@ const freePlaces = new FreePlacesRepository();
  */
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   window.addEventListener("load", () => {
-    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
+    void navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`)
+      .then(() => navigator.serviceWorker.ready)
+      .then((reg) => {
+        // Les fichiers chargés avant son activation lui ont échappé.
+        const urls = performance
+          .getEntriesByType("resource")
+          .map((r) => r.name)
+          .filter((u) => u.startsWith(location.origin) && !u.includes("/freeplaces/"));
+        reg.active?.postMessage({ type: "garder", urls });
+      })
+      .catch(() => undefined); // sans service worker, le site marche quand même
   });
 }
 
-const heatmap = new HeatmapView(trips, stations);
-
+const explore = new ExploreView(trips, stations, freePlaces);
 const app = new App(
   root,
   [
-    new CalendarView(trips, stations, freePlaces),
-    new DestinationsView(trips, stations, freePlaces),
-    heatmap,
-    new ConnectionsView(trips, stations, freePlaces),
-    new MapView(trips, stations),
-    new RoundtripView(trips, stations),
+    new TripView(trips, stations, freePlaces),
+    explore,
+    new RoundtripView(trips, stations, freePlaces),
   ],
   trips,
-  stations,
 );
-// Une case de la carte de chaleur ouvre le calendrier du trajet correspondant.
-heatmap.onPick = (origin, destination) => app.open("calendar", origin, destination);
+explore.onPick = (from, to, date) => app.open("trajet", { from, to, date });
 app.mount();

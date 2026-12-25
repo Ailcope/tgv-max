@@ -1,6 +1,6 @@
 [Français](README.md) | [English](README.en.md) | **中文**
 
-# 🚄 TGV MAX Planner
+# TGV MAX Planner
 
 一个帮助你**用 TGV MAX 通票规划旅程**的网站,基于
 [SNCF 开放数据集「tgvmax」](https://ressources.data.sncf.com/explore/dataset/tgvmax/)构建。
@@ -9,21 +9,18 @@
 MAX SENIOR 会员的 0 元车票),但它本身并不便于阅读。本站把它翻转到旅客视角——而
 旅客最大的优势正是**灵活性**(不限次数出行)。
 
-> ⏱️ 数据**并非实时**:SNCF 每天(清晨)**只导出一次**数据集。显示为「有票」的
-> 席位在此期间可能已被预订;应用会显示最近一次导出的时间戳,并跳转到 SNCF Connect
-> 以便确认。
+> 数据集**每天只导出一次**,而且会把许多仍有余票的列车标为满员。因此本站通过一个小型中继
+> (`ops/freeplaces-relay/`)向官方 MAX Planner **实时**核实余票。没有中继时,则退回数据集并注明。
 
 ## 功能
 
-| 标签页               | 用途                                                                                                                                     |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| 📅 **日历**          | 针对 A → B 某条线路,展示 30 天内 MAX 席位的热力图。点击某一天 → 查看当天列车。                                                          |
-| 🧭 **去哪儿?**      | 从某个车站出发、在某个日期(今天 / 明天 / 周末 / 🎲)有 MAX 席位的所有目的地。显示各车站的**客流量**;可按「最繁忙」或「最冷门」排序。 |
-| 🔀 **换乘**          | 直达列车满员时:提供 **2 到 4 趟列车**(最多 3 次换乘)的行程方案,换乘时间可调,并标记**夜间列车** 🌙(次日抵达)。                     |
-| 🗺️ **地图**          | 把目的地标注在**按速度着色的真实 SNCF 铁路网**上:**高速线(LGV)**以粉色突出显示,普速线路则为蓝色。                                    |
-| 🔁 **往返**          | 当日往返(在目的地的最短停留时间)或周末往返,两个方向均有 MAX 席位,支持时段筛选,并附有线路小地图。                                     |
+| 页面                   | 用途                                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| **Trajet**(行程)       | 某条线路可预订的 31 天,逐日实时核实,再列出所选日期的列车。没有直达时,自动搜索换乘方案(最多 3 次)。 |
+| **Où partir**(去哪儿)  | 某天从某站出发或到达某站的所有列车:列表、铁路地图,或按车站查看 31 天。                             |
+| **Aller-retour**(往返) | 当日、周末或自选日期,往返两个方向均有席位。                                                        |
 
-键盘快捷搜索:**⌘K / Ctrl+K**(先选出发车站,再选可选的目的地)。
+搜索条件保存在网址中,可分享或收藏。改版前的链接(`#calendar`、`#connections`、`#map` 等)会打开对应页面。
 
 ## 快速开始
 
@@ -44,11 +41,11 @@ SNCF API 开放了 CORS:浏览器直接请求,无需后端。
 | ------------------------------------------- | --------------------------------------- |
 | `npm run dev` / `build` / `preview`         | Vite:开发、生产构建、预览               |
 | `npm test` / `test:watch` / `test:coverage` | Vitest                                  |
-| `npm run typecheck`                         | `tsc --noEmit`(严格模式)              |
-| `npm run lint` / `lint:fix`                 | ESLint(flat config + typescript-eslint)|
+| `npm run typecheck`                         | `tsc --noEmit`(严格模式)                |
+| `npm run lint` / `lint:fix`                 | ESLint(flat config + typescript-eslint) |
 | `npm run format` / `format:check`           | Prettier                                |
-| `npm run check`                             | 类型检查 + lint + 测试(即 CI 所执行)  |
-| `npm run data:stations` / `data:railnet`    | 重新生成数据(见下文)                  |
+| `npm run check`                             | 类型检查 + lint + 测试(即 CI 所执行)    |
+| `npm run data:stations` / `data:railnet`    | 重新生成数据(见下文)                    |
 
 ## 架构
 
@@ -61,11 +58,13 @@ src/
   main.ts                 组合根(装配依赖图)
   config.ts               常量(接口地址、链接)
   app/
-    App.ts                外壳:布局、按标签页路由(hash)、数据新鲜度提示条
+    App.ts                外壳:页头、导航、网址
   domain/                 业务核心 —— 纯粹(类型 + 规则,不含 DOM/fetch)
     models.ts             Station、Train、DestinationAvailability…
     time.ts               时长(处理跨零点)
-    availability.ts       热力图等级 + 按目的地聚合
+    liveDates.ts            31 天实时核实
+    liveJourneys.ts         实时确认的换乘方案
+    connections.ts          行程搜索
     roundtrip.ts          当日 / 周末往返算法
   data/                   数据访问
     SncfApiClient.ts      带类型的 OpenDataSoft 客户端(注入 fetch,分页)
@@ -75,9 +74,9 @@ src/
     railNetwork.ts        加载铁路网 GeoJSON(懒加载,带缓存)
   ui/                     表现层
     dom.ts                带类型的 DOM 辅助函数(el/clear/field/select)
-    components/           StationPicker、列车、状态、旗标
-    map/                  MapKit(Leaflet) + railLayer(按速度着色)
-    views/                CalendarView、DestinationsView、MapView、RoundtripView
+    components/           车站显示屏、日历、车站选择、筛选
+    map/                  StationMap(Leaflet,打开地图时加载)
+    views/                TripView, ExploreView, RoundtripView
   lib/                    横切工具(日期、格式化、文本)
   assets/data/            stations.json(生成)
 public/railnet.geojson    简化后的铁路网(生成)
@@ -120,5 +119,5 @@ npm run data:railnet    # -> public/railnet.geojson
 - **车站**:坐标 + UIC 来自 [trainline-eu/stations](https://github.com/trainline-eu/stations);
   **客流量**来自 [frequentation-gares](https://ressources.data.sncf.com/explore/dataset/frequentation-gares/)(按 UIC 关联)。
 - **铁路网与速度**:[vitesse-maximale-nominale-sur-ligne](https://ressources.data.sncf.com/explore/dataset/vitesse-maximale-nominale-sur-ligne/)
-  (Douglas-Peucker 简化几何)。可选的 [OpenRailwayMap](https://www.openrailwaymap.org/) 图层。
+  (Douglas-Peucker 简化几何)。
 - **非官方**项目,与 SNCF 无任何关联。

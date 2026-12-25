@@ -131,8 +131,11 @@ export function planJourneys(
     }
     if (node.legs.length >= maxLegs) continue;
     const startAbs = hhmmToMinutes(node.legs[0].departure);
-    if (dominated(here, node.legs.length, startAbs, node.arrivalAbs)) continue;
-    record(here, node.legs.length, startAbs, node.arrivalAbs);
+    // Par gare réelle, pas par ville : arriver plus tôt à Paris Nord n'aide pas
+    // celui dont le train suivant part de Montparnasse.
+    const at = last.destination;
+    if (dominated(at, node.legs.length, startAbs, node.arrivalAbs)) continue;
+    record(at, node.legs.length, startAbs, node.arrivalAbs);
     if (node.arrivalAbs >= 24 * 60) continue; // arrived next day: no same-date train follows
 
     const earliestNext = node.arrivalAbs + minTransfer;
@@ -214,116 +217,4 @@ export function transferWaits(j: Journey): number[] {
     waits.push(hhmmToMinutes(j.legs[i].departure) - hhmmToMinutes(j.legs[i - 1].arrival));
   }
   return waits;
-}
-
-/** Une gare atteignable depuis une origine, avec le meilleur trajet trouvé. */
-export interface Reachable {
-  station: string;
-  /** Le trajet qui arrive le plus tôt (direct s'il en existe un). */
-  best: Journey;
-  /** Nombre de trajets distincts trouvés vers cette gare. */
-  journeys: number;
-  /** Le plus petit nombre de correspondances vu vers cette gare. */
-  minTransfers: number;
-}
-
-/**
- * Toutes les gares atteignables depuis `from` dans la journée, correspondances
- * comprises.
- *
- * Même parcours que {@link planJourneys}, mais sans destination imposée : on
- * développe une fois depuis l'origine et on retient, pour chaque gare
- * rencontrée, le trajet qui y arrive le plus tôt. Cela permet de répondre à
- * « où puis-je aller ? » en changeant de train, à partir d'un seul chargement
- * des trains du jour, là où interroger chaque destination une par une
- * demanderait autant de requêtes qu'il y a de gares.
- */
-export function reachableFrom(
-  trains: Train[],
-  from: string,
-  opts: JourneyOptions = {},
-): Reachable[] {
-  const maxLegs = Math.min(opts.maxLegs ?? 2, 4);
-  const minTransfer = opts.minTransferMinutes ?? 15;
-  const hub = opts.hub ?? ((s: string) => s);
-  const walk = opts.walkMinutes ?? WALK_MINUTES;
-  const transfer = opts.transferMinutes ?? ((a: string, b: string) => (a === b ? 0 : walk));
-  const serves = opts.serves ?? ((): boolean => true);
-
-  const byOrigin = new Map<string, Train[]>();
-  for (const t of trains) {
-    if (!t.hasMaxSeat) continue;
-    const key = hub(t.origin);
-    const list = byOrigin.get(key);
-    if (list) list.push(t);
-    else byOrigin.set(key, [t]);
-  }
-  for (const list of byOrigin.values()) {
-    list.sort((a, b) => hhmmToMinutes(a.departure) - hhmmToMinutes(b.departure));
-  }
-
-  const found = new Map<string, Reachable>();
-  const seen = new Map<string, number>(); // gare → meilleure arrivée déjà explorée
-  const stack: Node[] = [];
-
-  const originTrains = (byOrigin.get(hub(from)) ?? []).filter((t) => serves(from, t.origin));
-  for (let i = originTrains.length - 1; i >= 0; i -= 1) {
-    const t = originTrains[i];
-    const depAbs = hhmmToMinutes(t.departure);
-    stack.push({
-      legs: [t],
-      arrivalAbs: depAbs + durationMinutes(t.departure, t.arrival),
-      visited: new Set([hub(from), hub(t.destination)]),
-    });
-  }
-
-  while (stack.length) {
-    const node = stack.pop() as Node;
-    const last = node.legs[node.legs.length - 1];
-    const here = hub(last.destination);
-    const journey = toJourney(node);
-
-    // La gare d'origine peut réapparaître au bout d'une boucle : ce n'est pas
-    // une destination, on ne la propose pas.
-    if (here !== hub(from)) {
-      const current = found.get(here);
-      if (!current) {
-        found.set(here, {
-          station: here,
-          best: journey,
-          journeys: 1,
-          minTransfers: journey.transfers,
-        });
-      } else {
-        current.journeys += 1;
-        current.minTransfers = Math.min(current.minTransfers, journey.transfers);
-        if (arrivalAbsOf(journey) < arrivalAbsOf(current.best)) current.best = journey;
-      }
-    }
-
-    if (node.legs.length >= maxLegs) continue;
-    if (node.arrivalAbs >= 24 * 60) continue; // train de nuit : plus rien derrière
-    // Ne repartir d'une gare que si on y arrive plus tôt qu'à la visite précédente.
-    const before = seen.get(here);
-    if (before !== undefined && before <= node.arrivalAbs) continue;
-    seen.set(here, node.arrivalAbs);
-
-    const earliestNext = node.arrivalAbs + minTransfer;
-    const nextCandidates = byOrigin.get(here) ?? [];
-    for (let i = nextCandidates.length - 1; i >= 0; i -= 1) {
-      const t = nextCandidates[i];
-      const depAbs = hhmmToMinutes(t.departure);
-      if (depAbs < earliestNext + transfer(last.destination, t.origin)) continue;
-      if (node.visited.has(hub(t.destination))) continue;
-      stack.push({
-        legs: [...node.legs, t],
-        arrivalAbs: depAbs + durationMinutes(t.departure, t.arrival),
-        visited: new Set(node.visited).add(hub(t.destination)),
-      });
-    }
-  }
-
-  return [...found.values()].sort(
-    (a, b) => a.minTransfers - b.minTransfers || arrivalAbsOf(a.best) - arrivalAbsOf(b.best),
-  );
 }
