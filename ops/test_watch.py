@@ -233,5 +233,25 @@ class RelayOutage(Base):
         self.assertNotIn("en tension", self.mail()["subject"])
 
 
+class RelaisInjoignable(unittest.TestCase):
+    """Un relais mort ne doit pas couter trente secondes par journee."""
+
+    def test_cesse_d_appeler_apres_cinq_echecs_de_suite(self):
+        calls = []
+
+        def down(*call):
+            calls.append(call)
+            raise OSError("injoignable")
+
+        rule = {"name": "Aller", "from": "PARIS", "to": "LYON"}
+        trains = [train(str(n), offset=n) for n in range(20)]
+        candidates = [(key(t["train_no"], offset=n), rule, t) for n, t in enumerate(trains)]
+        with mock.patch.object(watch, "free_places", down), contextlib.redirect_stderr(io.StringIO()):
+            opened, seats, unknown, _ = watch.live_check({"freeplaces": {"relay_url": RELAY}}, candidates)
+        self.assertEqual(len(calls), 5)
+        # Repli sur l'open data pour tous, y compris ceux jamais demandes.
+        self.assertEqual((len(opened), seats, len(unknown)), (20, {}, 20))
+
+
 if __name__ == "__main__":
     unittest.main()

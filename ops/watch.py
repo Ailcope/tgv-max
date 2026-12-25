@@ -276,6 +276,11 @@ def ping_healthcheck(cfg: dict, suffix: str = "") -> None:
         print(f"healthcheck KO: {exc}", file=sys.stderr)
 
 
+# Au-dela, le relais est tenu pour mort : chaque appel peut attendre trente
+# secondes, et un passage en compte plus de cent.
+RELAY_MAX_FAILURES = 5
+
+
 def live_check(
     cfg: dict, candidates: list[tuple[str, dict, dict]]
 ) -> tuple[list[tuple[str, dict, dict]], dict[str, int], set[str], dict[str, set[str]]]:
@@ -298,6 +303,7 @@ def live_check(
     limit_day = (dt.date.today() + dt.timedelta(days=horizon)).isoformat()
 
     days: dict[tuple[str, str, str], dict[str, int] | None] = {}
+    failures = 0
     opened: dict[str, tuple[str, dict, dict]] = {}
     seats: dict[str, int] = {}
     unknown: set[str] = set()
@@ -309,11 +315,18 @@ def live_check(
         # Une ville a plusieurs gares : on interroge le couple de ce train-ci.
         call = (train.get("origine_iata"), train.get("destination_iata"), date)
         if all(call) and date <= limit_day and call not in days:
+            if failures >= RELAY_MAX_FAILURES:
+                days[call] = None
+        if all(call) and date <= limit_day and call not in days:
             try:
                 days[call] = free_places(relay, *call)
+                failures = 0
             except Exception as exc:
                 print(f"places libres KO [{rule['name']} {date}]: {exc}", file=sys.stderr)
                 days[call] = None
+                failures += 1
+                if failures == RELAY_MAX_FAILURES:
+                    print("relais injoignable : suite du bulletin en open data", file=sys.stderr)
         found = days.get(call)
         if found is None:
             unknown.add(entry_key)
