@@ -4,7 +4,7 @@ import type { Train } from "@/domain/models";
 import { durationMinutes, formatDuration } from "@/domain/time";
 import { weakestLeg } from "@/domain/seats";
 import { prettyStation } from "@/lib/text";
-import { clear, el, type Child } from "../dom";
+import { clear, el, redraw, type Child } from "../dom";
 import { transferLabel } from "./transferLabel";
 
 /**
@@ -29,26 +29,53 @@ export function createBoard(): Board {
   const heading = el("h2", { class: "board-title" });
   const aside = el("span", { class: "board-aside" });
   const list = el("ul", { class: "board-rows" });
-  const foot = el("p", { class: "board-note", role: "status" });
-  const element = el("section", { class: "board" }, [
+  const foot = el("p", { class: "board-note" });
+  // Ce que dit le lecteur d'écran : le résultat, pas chaque étape de la recherche.
+  const live = el("p", { class: "sr-only", role: "status" });
+  let running = false;
+  let queued = false;
+  const announce = (): void => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      const message = list.querySelector(".row-message p")?.textContent;
+      const count = list.querySelectorAll(":scope > li:not(.is-pending):not(.row-message)").length;
+      const said = running
+        ? "Recherche en cours…"
+        : (message ?? `${count} résultat${count > 1 ? "s" : ""}.`);
+      if (live.textContent !== said) live.textContent = said;
+    });
+  };
+  const element = el("section", { class: "board", tabindex: "-1" }, [
     el("header", { class: "board-head" }, [heading, aside]),
     list,
     foot,
+    live,
   ]);
   return {
     element,
     rows: (...rows) => {
-      clear(list).append(...rows.filter((r): r is Node | string => r != null));
+      redraw(element, () => {
+        clear(list).append(...rows.filter((r): r is Node | string => r != null));
+      });
+      announce();
     },
     title: (text, more = "") => {
       heading.textContent = text;
       aside.textContent = more;
     },
     note: (...content) => {
-      clear(foot).append(...content.filter((c): c is Node | string => c != null));
+      redraw(element, () => {
+        clear(foot).append(...content.filter((c): c is Node | string => c != null));
+      });
     },
     kind: (kind) => element.classList.toggle("is-arrivals", kind === "arrivals"),
-    busy: (on) => element.setAttribute("aria-busy", String(on)),
+    busy: (on) => {
+      running = on;
+      element.setAttribute("aria-busy", String(on));
+      announce();
+    },
   };
 }
 

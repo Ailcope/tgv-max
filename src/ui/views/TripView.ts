@@ -5,7 +5,7 @@ import type { Journey } from "@/domain/connections";
 import { stillToCome, trainWithinHours, withinHours } from "@/domain/hours";
 import { confirmDates, type DayAvailability } from "@/domain/liveDates";
 import { planLiveJourneys, type LiveResult, type Verifier } from "@/domain/liveJourneys";
-import { asJourney, groupByDate } from "@/domain/roundtrip";
+import { asJourney, groupByDate, type TrainsByDate } from "@/domain/roundtrip";
 import { frDateFull, frTime, iso, today } from "@/lib/dates";
 import { Latest } from "@/lib/latest";
 import { isPinned, pinnedTrips, togglePinnedTrip, tripKey, type Trip } from "@/lib/pinned";
@@ -15,13 +15,16 @@ import { createBoard, journeyRow, messageRow, pendingRows } from "../components/
 import { createFilters } from "../components/filters";
 import { hourFields, hourFilter } from "../components/hours";
 import { rememberedSelect } from "../components/options";
+import { copyLinkButton } from "../components/share";
 import { StationPair } from "../components/StationPair";
 import { WindowCalendar, windowDates } from "../components/windowCalendar";
 import { button, clear, el, field } from "../dom";
 import type { View } from "./View";
 
 const LAST_TRIP = "trajet.dernier";
-const COPY_LABEL = "Copier le lien";
+
+/** Trajets montrés pour une journée : au-delà, on le dit. */
+const MAX_JOURNEYS = 24;
 
 /** Recherche avec correspondance d'une journée : en cours, faite, ou en échec. */
 type ViaSearch =
@@ -56,7 +59,20 @@ export class TripView implements View {
   /** Le trajet affiché, `null` tant que rien n'a été cherché. */
   private trip: Trip | null = null;
   private days = new Map<string, DayAvailability>();
+  /** Trains du trajet sur la fenêtre, d'après le jeu ouvert. */
+  private byDate: TrainsByDate | null = null;
+  /** Pourquoi ces trains n'ont pas pu être chargés. */
+  private failure: string | null = null;
+  private isCurrent: () => boolean = () => false;
+  /** L'écran est-il affiché ? Quitté, il n'interroge plus personne. */
+  private visible = false;
+  /** Change à chaque départ : arrête les vérifications de la visite précédente. */
+  private visit = 0;
+  /** Visite dont la vérification des 31 jours est en cours. */
+  private verifying = -1;
   private via = new Map<string, ViaSearch>();
+  /** Recherche avec correspondance attendue ; une autre valeur l'abandonne. */
+  private viaToken: symbol | undefined;
   /** Recherche avec correspondance en cours : le calendrier lui cède le relais. */
   private viaRunning: Promise<unknown> = Promise.resolve();
   /** Instant de la plus ancienne mesure affichée, par journée. */
@@ -80,7 +96,7 @@ export class TripView implements View {
         ["4", "4 voyageurs"],
       ],
       "1",
-      () => this.refilter(),
+      () => this.restartVia(),
     );
     this.legsSelect = rememberedSelect(
       "corresp.jambes",
@@ -122,10 +138,7 @@ export class TripView implements View {
     ]);
     // Les horaires bornent la recherche avec correspondance elle-même : filtrer
     // après coup ne rendrait que les trains du matin, les premiers trouvés.
-    hourFilter.subscribe(() => {
-      this.via = new Map();
-      this.refilter();
-    });
+    hourFilter.subscribe(() => this.restartVia());
 
     this.element = el("section", { class: "view view-trip" }, [
       el("div", { class: "side" }, [
@@ -142,7 +155,16 @@ export class TripView implements View {
   }
 
   activate(): void {
-    if (this.trip) return;
+    this.visible = true;
+    if (this.trip) {
+      // Ouvert depuis la veille : la fenêtre a glissé, tout est à refaire.
+      if (this.days.size && !this.days.has(iso(today())) && this.verifying < 0) void this.run();
+      else {
+        this.renderDay();
+        void this.verify();
+      }
+      return;
+    }
     if (this.unknownStation) {
       this.idle("Une gare de ce lien n'existe pas dans les données MAX. Choisissez-la à nouveau.");
       return;
@@ -153,6 +175,12 @@ export class TripView implements View {
       this.pair.set(from, to);
     }
     if (this.pair.fromValue && this.pair.toValue) void this.run();
+  }
+
+  deactivate(): void {
+    this.visible = false;
+    this.visit += 1;
+    this.stopVia();
   }
 
   state(): Record<string, string> {
@@ -170,6 +198,8 @@ export class TripView implements View {
     );
     // Une date passée ou hors fenêtre n'a rien à montrer : on garde aujourd'hui.
     this.date = windowDates().includes(params.date) ? params.date : iso(today());
+    this.latest.cancel();
+    this.stopVia();
     this.trip = null; // `activate` relancera la recherche
   }
 
@@ -204,9 +234,14 @@ export class TripView implements View {
     }
     const isCurrent = this.latest.begin();
     this.unknownStation = false;
+    this.isCurrent = isCurrent;
+    this.verifying = -1;
     this.measured = new Map();
     this.trip = { from, to };
     this.days = new Map();
+    this.byDate = null;
+    this.failure = null;
+    this.stopVia();
     this.via = new Map();
     if (!windowDates().includes(this.date)) this.date = iso(today());
     setPref(LAST_TRIP, `${from}|${to}`);
@@ -216,34 +251,67 @@ export class TripView implements View {
     this.renderDay();
     this.onStateChange?.();
 
+    this.calendarNote.textContent = "";
     try {
-      const byDate = groupByDate(stillToCome(await this.repo.windowTrainsAny(from, to)));
+      const trains = await this.repo.windowTrainsAny(from, to);
       if (!isCurrent()) return;
-      const dates = windowDates();
-      const noDirect = !dates.some((d) => byDate[d]?.length);
-      this.calendarNote.textContent = noDirect
-        ? "Aucun train direct sur ce trajet. Choisissez un jour pour chercher avec correspondance."
-        : "Vérification des 31 jours en cours…";
-      await confirmDates(
-        byDate,
-        [this.date, ...dates.filter((d) => d !== this.date)],
-        (date) => this.verifier(date, isCurrent),
-        (date, day) => this.onDay(date, day),
-        { alive: isCurrent, turn: () => this.viaRunning },
-      );
-      if (!isCurrent()) return;
-      if (!noDirect) this.calendarNote.textContent = this.calendarSummary();
+      this.byDate = groupByDate(stillToCome(trains));
     } catch (e) {
       if (!isCurrent()) return;
-      this.board.busy(false);
-      this.board.rows(
-        messageRow("Les données SNCF ne répondent pas.", (e as Error).message, {
-          label: "Réessayer",
-          onClick: () => void this.run(),
-        }),
-      );
-      this.calendarNote.textContent = "";
+      this.failure = (e as Error).message;
+      this.showTools(false);
+      this.renderDay();
+      return;
     }
+    await this.verify();
+  }
+
+  /** « Actualiser » et « Revérifier » : tout repart, sans attendre la fin d'une coupure. */
+  private refresh(): void {
+    this.freePlaces.retryNow();
+    void this.run();
+  }
+
+  /** Vérifie les journées qui ne le sont pas encore ; reprend là où l'on s'était arrêté. */
+  private async verify(): Promise<void> {
+    const { byDate, isCurrent, visit } = this;
+    if (!byDate || !this.visible || !isCurrent() || this.verifying === visit) return;
+    const alive = (): boolean => isCurrent() && this.visit === visit;
+    const dates = windowDates();
+    const left = [this.date, ...dates.filter((d) => d !== this.date)].filter(
+      (d) => !this.days.has(d),
+    );
+    const noDirect = !dates.some((d) => byDate[d]?.length);
+    if (left.length) {
+      this.verifying = visit;
+      this.calendarNote.textContent = noDirect ? "" : "Vérification des 31 jours en cours…";
+      await confirmDates(
+        byDate,
+        left,
+        (date) => this.verifier(date, alive),
+        (date, day) => this.onDay(date, day),
+        { alive, turn: () => this.viaRunning },
+      );
+      if (!alive()) return;
+      this.verifying = -1;
+    }
+    this.calendarNote.textContent = noDirect
+      ? "Aucun train direct sur ce trajet. Choisissez un jour pour chercher avec correspondance."
+      : this.calendarSummary();
+  }
+
+  /** Le jour que l'on regarde n'attend pas son tour derrière les trente autres. */
+  private verifyNow(date: string): void {
+    const { byDate, isCurrent, visit } = this;
+    if (!byDate || !this.visible || this.days.has(date)) return;
+    const alive = (): boolean => isCurrent() && this.visit === visit;
+    void confirmDates(
+      byDate,
+      [date],
+      (d) => this.verifier(d, alive),
+      (d, day) => this.onDay(d, day),
+      { alive, concurrency: 1 },
+    );
   }
 
   private verifier(date: string, wanted: () => boolean): Verifier {
@@ -278,16 +346,18 @@ export class TripView implements View {
     const withTrains = all.filter((d) => this.countTrains(d)).length;
     const base = withTrains
       ? `${withTrains} jour${withTrains > 1 ? "s" : ""} avec un train direct à 0 €.`
-      : "Aucun direct à 0 € sur 31 jours. Choisissez un jour pour chercher avec correspondance.";
+      : `Aucun direct à 0 € sur ${open ? `les ${all.length - open} jours vérifiés` : "31 jours"}. Choisissez un jour pour chercher avec correspondance.`;
     return open
       ? `${base} ${open} jour${open > 1 ? "s" : ""} en pointillé : pas de vérification en direct, il peut manquer des places.`
       : base;
   }
 
   private pick(date: string): void {
+    if (date !== this.date) this.stopVia();
     this.date = date;
     this.calendar.select(date);
     this.renderDay();
+    this.verifyNow(date);
     this.onStateChange?.();
     // Sur téléphone, le tableau est sous le calendrier : on y amène le regard.
     if (this.board.element.getBoundingClientRect().top > window.innerHeight * 0.6) {
@@ -305,17 +375,23 @@ export class TripView implements View {
     );
   }
 
-  private refilter(): void {
+  /** Un réglage a changé : les comptes sont à refaire, la recherche avec correspondance aussi. */
+  private restartVia(): void {
     this.filters.refresh();
+    this.stopVia();
+    this.via = new Map();
     if (!this.trip) return;
     for (const date of this.days.keys()) this.markDay(date);
+    if (this.byDate && this.verifying < 0 && this.days.size) {
+      this.calendarNote.textContent = this.calendarSummary();
+    }
     this.renderDay();
   }
 
-  private restartVia(): void {
-    this.filters.refresh();
-    this.via = new Map();
-    if (this.trip) this.renderDay();
+  /** Abandonne la recherche avec correspondance en cours ; elle reprendra au retour. */
+  private stopVia(): void {
+    this.viaToken = undefined;
+    for (const [date, search] of this.via) if (search.state === "running") this.via.delete(date);
   }
 
   private renderDay(): void {
@@ -325,6 +401,17 @@ export class TripView implements View {
     const day = this.days.get(date);
     const via = this.via.get(date);
     this.board.title(`${prettyStation(trip.from)} → ${prettyStation(trip.to)}`, frDateFull(date));
+    if (this.failure !== null) {
+      this.board.busy(false);
+      this.board.rows(
+        messageRow("Les données SNCF ne répondent pas.", this.failure, {
+          label: "Réessayer",
+          onClick: () => this.refresh(),
+        }),
+      );
+      this.board.note();
+      return;
+    }
     if (!day) {
       this.board.busy(true);
       this.board.rows(...pendingRows());
@@ -335,8 +422,8 @@ export class TripView implements View {
     const directs = day.trains.map(asJourney);
     // Pas de direct ce jour-là : la correspondance est la seule réponse utile.
     if (!directs.length && !via) {
-      void this.searchVia(date);
-      return; // `searchVia` redessine aussitôt
+      if (this.visible) void this.searchVia(date); // redessine aussitôt
+      return;
     }
     const connections =
       via?.state === "done" ? via.result.journeys.filter((j) => j.transfers > 0) : [];
@@ -354,7 +441,17 @@ export class TripView implements View {
     this.board.busy(running);
     const rows: HTMLElement[] = kept.map((j) => journeyRow(j, date, directLabel(j, ends)));
     if (running) rows.push(...pendingRows(kept.length ? 1 : 3));
-    else if (!kept.length) rows.push(this.nothing(hidden, via));
+    else if (via?.state === "error") {
+      rows.push(
+        messageRow("La recherche avec correspondance n'a pas abouti.", via.message, {
+          label: "Réessayer",
+          onClick: () => {
+            this.via.delete(date);
+            void this.searchVia(date);
+          },
+        }),
+      );
+    } else if (!kept.length) rows.push(this.nothing(day, hidden, via));
     this.board.rows(...rows);
     this.board.note(...this.note(day, via, hidden, kept.length));
   }
@@ -373,8 +470,14 @@ export class TripView implements View {
     };
   }
 
+  /** Tout ce que la journée demande a-t-il été vérifié ? */
+  private isComplete(day: DayAvailability, via: ViaSearch | undefined): boolean {
+    return day.source === "live" && (via?.state !== "done" || via.result.complete);
+  }
+
   /** Pourquoi la journée est vide, et où aller à la place. */
-  private nothing(hidden: number, via: ViaSearch | undefined): HTMLElement {
+  private nothing(day: DayAvailability, hidden: number, via: ViaSearch | undefined): HTMLElement {
+    const filtered = hourFilter.value.after > 0 || hourFilter.value.before > 0;
     if (hidden) {
       return messageRow(
         "Vos filtres écartent tous les trains de ce jour.",
@@ -382,18 +485,34 @@ export class TripView implements View {
       );
     }
     const next = [...this.days]
-      .filter(([d, day]) => d !== this.date && this.keep(day.trains.map(asJourney)).length)
+      .filter(([d, other]) => d !== this.date && this.keep(other.trains.map(asJourney)).length)
       .map(([d]) => d)
       .sort((a, b) => Number(a < this.date) - Number(b < this.date) || a.localeCompare(b))[0];
-    const message =
-      via?.state === "error"
-        ? "La recherche avec correspondance n'a pas abouti."
-        : "Plus de place MAX ce jour-là, même avec correspondance.";
-    return messageRow(
-      message,
-      via?.state === "error" ? via.message : undefined,
-      next ? { label: `Voir le ${frDateFull(next)}`, onClick: () => this.pick(next) } : undefined,
-    );
+    const go = next
+      ? { label: `Voir le ${frDateFull(next)}`, onClick: () => this.pick(next) }
+      : undefined;
+    if (!this.isComplete(day, via)) {
+      return messageRow(
+        "Aucune place confirmée ce jour-là.",
+        "Tout n'a pas pu être vérifié : il reste peut-être des places.",
+        go,
+      );
+    }
+    if (filtered) {
+      return messageRow(
+        "Aucune place dans vos horaires ce jour-là, même avec correspondance.",
+        "Élargissez les horaires dans les filtres.",
+        go,
+      );
+    }
+    if (!this.measured.has(this.date)) {
+      return messageRow(
+        "Aucun train ce jour-là dans l'export SNCF.",
+        "La SNCF le publie une fois par jour, tôt le matin : le dernier jour peut y manquer.",
+        go,
+      );
+    }
+    return messageRow("Plus de place MAX ce jour-là, même avec correspondance.", undefined, go);
   }
 
   private note(
@@ -407,11 +526,17 @@ export class TripView implements View {
         `Recherche avec correspondance… ${via.checked} liaison${via.checked > 1 ? "s" : ""} vérifiée${via.checked > 1 ? "s" : ""}.`,
       ];
     }
-    const partial = day.source === "open" || (via?.state === "done" && !via.result.complete);
+    const complete = this.isComplete(day, via);
+    const at = this.measured.get(this.date);
     return [
-      partial
-        ? "Vérification incomplète : le service de la SNCF ne répond pas à tout, il peut manquer des places. "
-        : `Vérifié en direct à ${frTime(new Date(this.measured.get(this.date) ?? Date.now()))}. `,
+      !complete
+        ? "Vérification incomplète : il peut manquer des places. "
+        : at
+          ? `Vérifié en direct à ${frTime(new Date(at))}. `
+          : null,
+      via?.state === "done" && via.result.truncated
+        ? `Les ${MAX_JOURNEYS} premiers trajets sont affichés : resserrez les horaires pour voir les suivants. `
+        : null,
       hidden && shown ? `${hidden} train${hidden > 1 ? "s" : ""} hors de vos filtres. ` : null,
       via
         ? null
@@ -420,26 +545,28 @@ export class TripView implements View {
             "link",
             () => void this.searchVia(this.date),
           ),
-      partial ? button("Revérifier", "link", () => void this.run()) : null,
-      button(COPY_LABEL, "link", (e) => void copyLink(e)),
+      button(complete ? "Actualiser" : "Revérifier", "link", () => this.refresh()),
+      copyLinkButton(),
     ];
   }
 
   private async searchVia(date: string): Promise<void> {
     const trip = this.trip;
     if (!trip || this.via.get(date)?.state === "running") return;
-    const store = this.via;
+    // Autre jour, autre trajet, autre réglage ou écran quitté : on cesse d'interroger.
+    const token = Symbol(date);
+    this.viaToken = token;
+    const alive = (): boolean => this.viaToken === token;
     const show = (search: ViaSearch): void => {
-      if (this.via !== store) return; // autre trajet, ou autres réglages
-      store.set(date, search);
-      if (date === this.date) this.renderDay();
+      if (!alive()) return;
+      this.via.set(date, search);
+      this.renderDay();
     };
-    // On cesse d'interroger dès que l'on regarde un autre jour ou un autre trajet.
-    const alive = (): boolean => this.via === store && this.date === date;
     show({ state: "running", checked: 0 });
     const job = (async (): Promise<void> => {
       try {
         const all = await this.repo.allTrainsAnyOn(date);
+        if (!alive()) return;
         const trains = stillToCome(all).filter((t) => trainWithinHours(t, hourFilter.value));
         const result = await planLiveJourneys(
           trains,
@@ -453,13 +580,14 @@ export class TripView implements View {
             serves: (e, s) => this.stations.serves(e, s),
           },
           this.verifier(date, alive),
-          { alive },
+          {
+            alive,
+            target: MAX_JOURNEYS,
+            minSeats: Number(this.seatsSelect.value),
+            known: (o, d) => this.freePlaces.known(o, d, date),
+          },
           (checked) => show({ state: "running", checked }),
         );
-        if (!alive()) {
-          store.delete(date); // reprise entière au retour sur ce jour
-          return;
-        }
         show({ state: "done", result });
       } catch (e) {
         show({ state: "error", message: (e as Error).message });
@@ -504,18 +632,4 @@ function directLabel(j: Journey, shared: { from?: string; to?: string }): string
   if (!shared.to) return `Direct pour ${prettyStation(destination)}`;
   if (!shared.from) return `Direct depuis ${prettyStation(origin)}`;
   return "Direct";
-}
-
-/** Copie l'adresse, qui porte la recherche affichée ; dit quoi faire si c'est refusé. */
-async function copyLink(e: Event): Promise<void> {
-  const btn = e.currentTarget as HTMLElement;
-  try {
-    await navigator.clipboard.writeText(location.href);
-    btn.textContent = "Lien copié";
-  } catch {
-    btn.textContent = "Copiez l'adresse de la page";
-  }
-  setTimeout(() => {
-    btn.textContent = COPY_LABEL;
-  }, 2200);
 }

@@ -17,6 +17,7 @@ import { HeatTable } from "../components/heatTable";
 import { hourFields, hourFilter } from "../components/hours";
 import { rememberedSelect } from "../components/options";
 import { segmented } from "../components/segmented";
+import { copyLinkButton } from "../components/share";
 import { StationPicker } from "../components/StationPicker";
 import { windowDates } from "../components/windowCalendar";
 import { button, clear, el, field } from "../dom";
@@ -59,7 +60,14 @@ export class ExploreView implements View {
   private rows = new Map<string, GroupRow>();
   private budget = AUTO_CHECKS;
   private observer?: IntersectionObserver;
+  /** Gares dont la vérification est en cours. */
+  private checking = new Set<string>();
   private loadedKey = "";
+  private loading = false;
+  /** Change quand l'écran est quitté : arrête ses vérifications. */
+  private visit = 0;
+  /** Le lien ouvert désigne une gare absente du catalogue. */
+  private unknownStation = false;
   private readonly latest = new Latest();
 
   constructor(
@@ -165,9 +173,12 @@ export class ExploreView implements View {
   }
 
   activate(): void {
-    if (!this.picker.value) this.picker.set(pref("explorer.gare", ""));
-    if (this.picker.value) void this.run();
-    else this.layout();
+    if (!this.picker.value && !this.unknownStation) this.picker.set(pref("explorer.gare", ""));
+    void this.run();
+  }
+
+  deactivate(): void {
+    this.visit += 1;
   }
 
   state(): Record<string, string> {
@@ -182,6 +193,7 @@ export class ExploreView implements View {
   restore(params: Record<string, string>): void {
     if (params.mode === "from" || params.mode === "to") this.mode.value = params.mode;
     if (params.station) this.picker.set(params.station);
+    this.unknownStation = Boolean(params.station && !this.picker.value);
     if (windowDates().includes(params.date)) this.dateInput.value = params.date;
     if (params.vue === "liste" || params.vue === "carte" || params.vue === "mois") {
       this.display.value = params.vue;
@@ -213,11 +225,34 @@ export class ExploreView implements View {
     this.filters.element.hidden = display !== "liste";
   }
 
-  private idle(): void {
-    this.board.title("Départs");
+  /** Un message prend la place de l'affichage choisi, carte et tableau compris. */
+  private say(message: string, why?: string, onRetry?: () => void): void {
+    this.board.element.hidden = false;
+    this.mapBox.hidden = true;
+    this.heat.element.hidden = true;
     this.board.busy(false);
-    this.board.rows(messageRow("Choisissez une gare pour voir où elle mène."));
-    this.board.note("");
+    this.board.rows(messageRow(message, why, onRetry && { label: "Réessayer", onClick: onRetry }));
+    this.board.note();
+  }
+
+  private idle(): void {
+    this.latest.cancel();
+    this.loadedKey = "";
+    this.loading = false;
+    this.board.title(this.mode.value === "to" ? "Arrivées" : "Départs");
+    this.say(
+      this.unknownStation
+        ? "La gare de ce lien n'existe pas dans les données MAX. Choisissez-la à nouveau."
+        : this.mode.value === "to"
+          ? "Choisissez une gare pour voir d'où l'on peut y venir."
+          : "Choisissez une gare pour voir où elle mène.",
+    );
+  }
+
+  private refresh(): void {
+    this.freePlaces.retryNow();
+    this.loadedKey = "";
+    void this.run();
   }
 
   private async run(): Promise<void> {
@@ -227,30 +262,35 @@ export class ExploreView implements View {
     const station = this.picker.value;
     const date = this.dateInput.value;
     if (!station) return this.idle();
+    this.unknownStation = false;
+    if (this.display.value === "mois") return this.runMonth(station);
+    const title =
+      this.mode.value === "to"
+        ? `Arrivées à ${prettyStation(station)}`
+        : `Départs de ${prettyStation(station)}`;
     if (!windowDates().includes(date)) {
       this.latest.cancel();
       this.loadedKey = "";
-      this.board.rows(messageRow("Choisissez une date dans les 31 prochains jours."));
+      this.board.title(title);
+      this.say("Choisissez une date dans les 31 prochains jours.");
       return;
     }
-    if (this.display.value === "mois") return this.runMonth(station);
 
     const key = [this.mode.value, station, date].join("|");
     if (key === this.loadedKey) {
+      if (this.loading) return;
+      this.observeRest();
       if (this.display.value === "carte") await this.drawMap(station);
       return;
     }
     const isCurrent = this.latest.begin();
     this.loadedKey = key;
+    this.loading = true;
     this.groups = [];
     this.checked = new Map();
+    this.checking = new Set();
     this.budget = AUTO_CHECKS;
-    this.board.title(
-      this.mode.value === "to"
-        ? `Arrivées à ${prettyStation(station)}`
-        : `Départs de ${prettyStation(station)}`,
-      frDateFull(date),
-    );
+    this.board.title(title, frDateFull(date));
     this.board.busy(true);
     this.board.rows(...pendingRows(6));
     this.board.note("Chargement des trains du jour…");
@@ -259,25 +299,22 @@ export class ExploreView implements View {
       const trains = stillToCome(await this.repo.stationTrainsAny(station, this.mode.value, date));
       if (!isCurrent()) return;
       this.groups = groupByStation(trains, this.mode.value);
-      this.renderList();
-      if (this.display.value === "carte") await this.drawMap(station);
     } catch (e) {
       if (!isCurrent()) return;
       this.loadedKey = "";
-      this.board.busy(false);
-      this.board.rows(
-        messageRow("Les données SNCF ne répondent pas.", (e as Error).message, {
-          label: "Réessayer",
-          onClick: () => void this.run(),
-        }),
-      );
-      this.board.note("");
+      this.loading = false;
+      this.say("Les données SNCF ne répondent pas.", (e as Error).message, () => this.refresh());
+      return;
     }
+    this.loading = false;
+    this.renderList();
+    if (this.display.value === "carte") await this.drawMap(station);
   }
 
   private async runMonth(station: string): Promise<void> {
     const isCurrent = this.latest.begin();
     this.loadedKey = "";
+    this.loading = false;
     this.heat.loading();
     try {
       const counts = await this.repo.countsByStationAndDate(station, this.mode.value);
@@ -288,7 +325,9 @@ export class ExploreView implements View {
         this.mode.value === "to" ? "Gare de départ" : "Destination",
       );
     } catch (e) {
-      if (isCurrent()) this.heat.error((e as Error).message);
+      if (!isCurrent()) return;
+      this.board.title("31 jours");
+      this.say("Les données SNCF ne répondent pas.", (e as Error).message, () => void this.run());
     }
   }
 
@@ -319,7 +358,7 @@ export class ExploreView implements View {
 
   private renderList(): void {
     this.filters.refresh();
-    if (!this.loadedKey) return;
+    if (!this.loadedKey || this.loading) return;
     this.observer?.disconnect();
     this.rows = new Map();
     this.board.busy(false);
@@ -329,7 +368,7 @@ export class ExploreView implements View {
         messageRow(
           this.groups.length
             ? "Vos filtres écartent toutes les gares."
-            : "Aucun train ouvert aux abonnés MAX ce jour-là depuis cette gare.",
+            : `Aucun train ouvert aux abonnés MAX ce jour-là ${this.mode.value === "to" ? "vers" : "depuis"} cette gare.`,
         ),
       );
       this.board.note("");
@@ -358,29 +397,47 @@ export class ExploreView implements View {
     }
     this.board.rows(...[...this.rows.values()].map((r) => r.element));
     this.board.note(
-      `${list.length} gare${list.length > 1 ? "s" : ""}. Les places se vérifient en direct à mesure que vous descendez ; ouvrez une gare pour voir ses trains.`,
+      `${list.length} gare${list.length > 1 ? "s" : ""}. Les places se vérifient en direct à mesure que vous descendez ; ouvrez une gare pour voir ses trains. `,
+      button("Actualiser", "link", () => this.refresh()),
+      copyLinkButton(),
     );
   }
 
-  /** Vérifie en direct les trains d'une gare, une seule fois par recherche. */
+  /** Au retour sur l'écran, reprend les vérifications interrompues. */
+  private observeRest(): void {
+    for (const [station, row] of this.rows) {
+      if (this.checked.has(station)) continue;
+      this.observer?.unobserve(row.element);
+      this.observer?.observe(row.element);
+    }
+  }
+
+  /** Vérifie en direct les trains d'une gare ; seule une réponse complète est retenue. */
   private async check(group: StationGroup): Promise<void> {
     const { station } = group;
-    if (this.checked.has(station)) return;
-    const key = this.loadedKey;
+    const { checking, loadedKey: key, visit } = this;
+    if (this.checked.has(station) || checking.has(station)) return;
+    checking.add(station);
     const date = this.dateInput.value;
     this.rows.get(station)?.busy();
     const full = this.groups.find((g) => g.station === station)?.trains ?? group.trains;
+    const wanted = (): boolean => key === this.loadedKey && visit === this.visit;
     const day = await confirmDay(
       full,
-      async (o, d) =>
-        (await this.freePlaces.day(o, d, date, () => key === this.loadedKey))?.byTrain ?? null,
+      async (o, d) => (await this.freePlaces.day(o, d, date, wanted))?.byTrain ?? null,
     );
+    checking.delete(station);
     if (key !== this.loadedKey) return; // une autre recherche a pris la place
     const result: DayAvailability = {
       trains: day.trains,
       source: day.verified === day.pairs ? "live" : "open",
     };
-    this.checked.set(station, result);
+    if (result.source === "live") this.checked.set(station, result);
+    else if (visit !== this.visit) {
+      this.budget += 1; // interrompue, pas ratée : elle reprendra au retour
+      this.rows.get(station)?.reset();
+      return;
+    }
     this.rows.get(station)?.show(result);
     this.map?.mark(station, result);
   }
@@ -388,9 +445,19 @@ export class ExploreView implements View {
   /** La carte n'est chargée (avec Leaflet) que si on l'ouvre. */
   private async drawMap(station: string): Promise<void> {
     if (!this.map) {
-      const { StationMap: Ctor } = await import("../map/StationMap");
-      this.map ??= new Ctor(this.mapHost, this.stations);
-      this.map.onPick = (s) => this.open(s, this.dateInput.value);
+      try {
+        const { StationMap: Ctor } = await import("../map/StationMap");
+        this.map ??= new Ctor(this.mapHost, this.stations);
+        this.map.onPick = (s) => this.open(s, this.dateInput.value);
+      } catch {
+        if (this.display.value !== "carte") return;
+        this.say(
+          "La carte n'a pas pu se charger.",
+          "Vérifiez votre connexion, ou passez à la liste.",
+          () => void this.run(),
+        );
+        return;
+      }
     }
     this.map.draw(station, this.groups, this.checked);
     const to = this.mode.value === "to";
@@ -428,7 +495,13 @@ class GroupRow {
       if (details.open) this.on.onOpen();
     });
     this.element = el("li", { class: "row", "data-station": group.station }, [details]);
-    this.status.textContent = group.open ? "des places" : "à vérifier";
+    this.reset();
+  }
+
+  /** Avant toute vérification : ce que dit le jeu ouvert. */
+  reset(): void {
+    this.status.classList.remove("is-busy");
+    this.status.textContent = this.group.open ? "des places" : "à vérifier";
     this.fill(null);
   }
 
@@ -442,22 +515,35 @@ class GroupRow {
     const trains = day.trains.filter((t) => hours.has(trainKey(t)));
     this.status.classList.remove("is-busy");
     this.element.classList.toggle("is-full", !trains.length && day.source === "live");
-    this.status.textContent = trains.length
-      ? `${trains.length} train${trains.length > 1 ? "s" : ""} à 0 €`
-      : day.source === "live"
-        ? "complet"
-        : "non vérifié";
-    this.fill(trains);
+    const count = `${trains.length} train${trains.length > 1 ? "s" : ""}`;
+    this.status.textContent =
+      day.source === "open"
+        ? trains.length
+          ? `${count} à confirmer`
+          : "non vérifié"
+        : trains.length
+          ? `${count} à 0 €`
+          : "complet";
+    this.fill(trains, day.source);
   }
 
-  private fill(trains: Train[] | null): void {
+  private fill(trains: Train[] | null, source: DayAvailability["source"] = "live"): void {
     clear(this.body);
     if (!trains) {
       this.body.append(...pendingRows(1));
       return;
     }
-    if (!trains.length)
+    if (source === "open") {
+      this.body.append(
+        messageRow(
+          "La vérification en direct n'a pas abouti : il reste peut-être des places.",
+          undefined,
+          { label: "Revérifier", onClick: () => this.on.onOpen() },
+        ),
+      );
+    } else if (!trains.length) {
       this.body.append(messageRow("Plus de place MAX sur les trains de ce jour."));
+    }
     for (const t of trains) this.body.append(trainRow(t, this.date));
     this.body.append(
       el("li", { class: "row-wait" }, [

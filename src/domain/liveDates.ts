@@ -27,7 +27,8 @@ export interface ConfirmDatesOptions {
  *
  * Le jeu ouvert marque « complets » des trains qui ont des places, sur toute la
  * fenêtre : un compte tiré de lui seul est faux. Chaque journée est annoncée dès
- * qu'elle est connue, pour que l'écran se remplisse au fur et à mesure.
+ * qu'elle est connue, pour que l'écran se remplisse au fur et à mesure ; une
+ * journée restée sans réponse l'est deux fois si le second essai aboutit.
  */
 export async function confirmDates(
   byDate: Record<string, Train[]>,
@@ -38,6 +39,7 @@ export async function confirmDates(
 ): Promise<void> {
   const alive = opts.alive ?? ((): boolean => true);
   const queue = [...order];
+  const retried = new Set<string>();
   const worker = async (): Promise<void> => {
     for (let date = queue.shift(); date !== undefined; date = queue.shift()) {
       await opts.turn?.();
@@ -50,7 +52,13 @@ export async function confirmDates(
       }
       const day = await confirmDay(trains, verifyOn(date));
       if (!alive()) return;
-      onDay(date, { trains: day.trains, source: day.verified === day.pairs ? "live" : "open" });
+      const live = day.verified === day.pairs;
+      onDay(date, { trains: day.trains, source: live ? "live" : "open" });
+      // Une journée manquée repasse une fois, quand toutes les autres sont faites.
+      if (!live && !retried.has(date)) {
+        retried.add(date);
+        queue.push(date);
+      }
     }
   };
   await Promise.all(Array.from({ length: opts.concurrency ?? 3 }, worker));

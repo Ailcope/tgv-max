@@ -1,5 +1,5 @@
 import type { TgvmaxRepository } from "@/data/TgvmaxRepository";
-import { frDateTime } from "@/lib/dates";
+import { frDateTime, iso, today } from "@/lib/dates";
 import { THEME_LABELS, themeChoice, toggleTheme } from "@/lib/theme";
 import { buildHash, parseHash, resolveLegacy, sameHash } from "@/lib/urlState";
 import { button, clear, el } from "@/ui/dom";
@@ -12,6 +12,8 @@ import type { View } from "@/ui/views/View";
  */
 export class App {
   private readonly links = new Map<string, HTMLElement>();
+  /** Jour affiché : un onglet laissé ouvert la nuit doit repartir du bon jour. */
+  private day = iso(today());
 
   constructor(
     private readonly root: HTMLElement,
@@ -46,17 +48,23 @@ export class App {
     );
     this.mountFooter();
     window.addEventListener("hashchange", () => this.activate());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || this.day === iso(today())) return;
+      this.activate();
+    });
     this.activate();
   }
 
   private activate(): void {
     const { id, params } = resolveLegacy(parseHash(location.hash));
     const current = this.views.find((v) => v.id === id) ?? this.views[0];
+    this.day = iso(today());
     for (const view of this.views) {
       const isActive = view === current;
       const link = this.links.get(view.id);
       if (isActive) link?.setAttribute("aria-current", "page");
       else link?.removeAttribute("aria-current");
+      if (!isActive && !view.element.hidden) view.deactivate();
       view.element.hidden = !isActive;
     }
     document.title = `${current.label}, TGV MAX Planner`;

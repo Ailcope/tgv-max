@@ -32,6 +32,7 @@
   --ink: #101c2e;
   --muted: #55627a;
   --line: #cbd3df;
+  --edge: #76849c; /* contour des champs : 3:1 au moins */
   --accent: #1450b4;
   --rail: #8c9ab0;
   --alert: #a8231b;
@@ -52,6 +53,7 @@
     --ink: #e9eff8;
     --muted: #a0aec4;
     --line: #34435b;
+    --edge: #66789a;
     --accent: #8db8ff;
     --rail: #5c6d88;
     --alert: #ff9d94;
@@ -64,6 +66,7 @@
   --ink: #e9eff8;
   --muted: #a0aec4;
   --line: #34435b;
+  --edge: #66789a;
   --accent: #8db8ff;
   --rail: #5c6d88;
   --alert: #ff9d94;
@@ -232,7 +235,7 @@ input[type="date"] {
   width: 100%;
   min-height: 2.75rem;
   margin-top: 0.25rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 4px;
   background: var(--surface);
   padding: 0.5rem 0.625rem;
@@ -244,7 +247,7 @@ input[type="date"] {
 .pair,
 .search > .f {
   position: relative;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 6px;
   background: var(--surface);
 }
@@ -262,6 +265,13 @@ input[type="date"] {
 .search > .f:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+/* Deux champs dans un même cadre : le libellé dit lequel est actif. */
+.pair .f:focus-within .f-lab,
+.search > .f:focus-within .f-lab {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .swap {
   position: absolute;
@@ -461,6 +471,9 @@ input[type="date"] {
   border-style: dashed;
   border-color: var(--muted);
 }
+.day.has-trains.is-open {
+  border-color: var(--board-ink);
+}
 .day.is-pending .day-count::before {
   content: "";
   display: block;
@@ -477,6 +490,10 @@ input[type="date"] {
 .day.has-trains[aria-current] {
   color: var(--board-ink);
 }
+/* Le jour choisi est déjà cerclé : le focus s'ajoute autour, en couleur. */
+.day[aria-current]:focus-visible {
+  box-shadow: 0 0 0 7px var(--accent);
+}
 .cal-note {
   color: var(--muted);
   font-size: 0.9375rem;
@@ -485,9 +502,19 @@ input[type="date"] {
   display: none;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---------- Tableau de gare ---------- */
 
 .board {
+  position: relative;
   --row: var(--board);
   --row-alt: var(--board-alt);
   overflow: hidden;

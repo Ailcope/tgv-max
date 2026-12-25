@@ -72,10 +72,14 @@ export class WindowCalendar {
     cell.classList.toggle("has-trains", mark.trains > 0);
     cell.classList.toggle("is-open", mark.source === "open");
     const count = cell.querySelector(".day-count");
-    if (count) count.textContent = mark.trains ? String(mark.trains) : "";
+    // Le « ? » distingue « on ne sait pas » de « aucune place », sans la couleur.
+    if (count)
+      count.textContent = mark.trains ? String(mark.trains) : mark.source === "open" ? "?" : "";
     const what = mark.trains
       ? `${mark.trains} train${mark.trains > 1 ? "s" : ""} direct${mark.trains > 1 ? "s" : ""}`
-      : "aucun train direct";
+      : mark.source === "open"
+        ? "places inconnues"
+        : "aucune place en train direct";
     const label = `${frDateFull(date)}, ${what}${mark.source === "open" ? ", non vérifié" : ""}`;
     cell.setAttribute("aria-label", label);
     cell.title = label;

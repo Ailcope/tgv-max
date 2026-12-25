@@ -6,6 +6,9 @@ import { preciseName } from "./preciseStations";
 import { and, filters } from "./query";
 import type { SncfApiClient } from "./SncfApiClient";
 
+/** Durée de vie d'un export en mémoire. */
+const EXPORT_FRESH_MS = 30 * 60_000;
+
 // Les codes gares (`origine_iata`) sont dans le même espace de codes que le MAX
 // Planner officiel : c'est par eux qu'un trajet est rapproché de son nombre de
 // places restantes, d'où leur présence dans la projection.
@@ -42,10 +45,8 @@ interface StationDateRow {
 
 /** Domain-level access to TGV MAX availability, built on top of {@link SncfApiClient}. */
 export class TgvmaxRepository {
-  /** Journées complètes déjà chargées, trains sans place MAX compris. */
-  private readonly anyDayCache = new Map<string, Promise<Train[]>>();
-  private readonly windowCache = new Map<string, Promise<Train[]>>();
-  private readonly stationDayCache = new Map<string, Promise<Train[]>>();
+  /** Exports déjà chargés, par requête. */
+  private readonly cache = new Map<string, { since: number; trains: Promise<Train[]> }>();
 
   constructor(private readonly api: SncfApiClient) {}
 
@@ -58,15 +59,7 @@ export class TgvmaxRepository {
    * Une journée tient en un appel d'export (une dizaine de milliers de lignes).
    */
   allTrainsAnyOn(date: string): Promise<Train[]> {
-    let cached = this.anyDayCache.get(date);
-    if (!cached) {
-      cached = this.api
-        .exportAll<RawTgvmaxRecord>(filters.onDate(date), { select: TRAIN_FIELDS })
-        .then((rows) => rows.map(toTrain));
-      this.anyDayCache.set(date, cached);
-      cached.catch(() => this.anyDayCache.delete(date)); // ne pas mettre en cache un échec
-    }
-    return cached;
+    return this.load(filters.onDate(date));
   }
 
   /**
@@ -75,30 +68,32 @@ export class TgvmaxRepository {
    * allers-retours, que la vérification en direct vient ensuite trier.
    */
   windowTrainsAny(from: string, to: string): Promise<Train[]> {
-    return this.memo(this.windowCache, `${from}>${to}`, and(filters.from(from), filters.to(to)));
+    return this.load(and(filters.from(from), filters.to(to)));
   }
 
   /** Tous les trains au départ (ou à l'arrivée) d'une gare un jour donné (mémoïsé). */
   stationTrainsAny(station: string, mode: "from" | "to", date: string): Promise<Train[]> {
     const side = mode === "from" ? filters.from(station) : filters.to(station);
-    return this.memo(
-      this.stationDayCache,
-      `${mode}|${station}|${date}`,
-      and(side, filters.onDate(date)),
-    );
+    return this.load(and(side, filters.onDate(date)));
   }
 
-  /** Un export mis en cache par clé ; un échec n'est jamais retenu. */
-  private memo(cache: Map<string, Promise<Train[]>>, key: string, where: string): Promise<Train[]> {
-    let cached = cache.get(key);
-    if (!cached) {
-      cached = this.api
-        .exportAll<RawTgvmaxRecord>(where, { select: TRAIN_FIELDS })
-        .then((rows) => rows.map(toTrain));
-      cache.set(key, cached);
-      cached.catch(() => cache.delete(key));
+  /**
+   * Un export, gardé une demi-heure : un onglet laissé ouvert ne doit pas vivre
+   * sur les trains de la veille. Un échec n'est jamais retenu.
+   */
+  private load(where: string): Promise<Train[]> {
+    const now = Date.now();
+    for (const [key, entry] of this.cache) {
+      if (now - entry.since >= EXPORT_FRESH_MS) this.cache.delete(key);
     }
-    return cached;
+    const hit = this.cache.get(where);
+    if (hit) return hit.trains;
+    const trains = this.api
+      .exportAll<RawTgvmaxRecord>(where, { select: TRAIN_FIELDS })
+      .then((rows) => rows.map(toTrain));
+    this.cache.set(where, { since: now, trains });
+    trains.catch(() => this.cache.delete(where));
+    return trains;
   }
 
   /**

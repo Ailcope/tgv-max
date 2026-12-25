@@ -20,12 +20,15 @@
  * Ce fichier est servi tel quel : il n'est ni compilé ni transformé.
  */
 
-const VERSION = "v2";
+const VERSION = "v3";
 const SHELL = `tgvmax-shell-${VERSION}`;
 const DATA = `tgvmax-data-${VERSION}`;
 
 /** Réponses de données gardées, au-delà les plus anciennes sont effacées. */
 const DATA_MAX = 60;
+
+/** Fichiers du site gardés : de quoi couvrir quelques versions, pas toutes. */
+const SHELL_MAX = 40;
 
 self.addEventListener("install", (event) => {
   // La page d'accueil suffit à ouvrir le site hors ligne ; le reste se met en
@@ -86,7 +89,7 @@ async function shellFirst(request) {
   const hit = await caches.match(request);
   const update = fetch(request)
     .then(async (fresh) => {
-      if (fresh.ok) await keep(SHELL, request, fresh.clone());
+      if (fresh.ok) await keep(SHELL, request, fresh.clone(), SHELL_MAX);
       return fresh;
     })
     .catch(() => undefined);
@@ -98,14 +101,20 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  // Une navigation hors ligne doit rouvrir le site, pas une page d'erreur.
+  // Une navigation hors ligne doit rouvrir le site, pas une page d'erreur. Seule
+  // la page elle-même est gardée : le plan du site ou une réponse du relais
+  // ouverts dans un onglet ne doivent pas prendre sa place.
   if (request.mode === "navigate") {
+    const home = new URL("./", self.location.href).pathname;
+    if (url.origin !== self.location.origin) return;
+    if (url.pathname !== home && url.pathname !== `${home}index.html`) return;
     // La page fraîche remplace celle du cache : sans cela, on rouvrirait hors
     // ligne une ancienne page dont les fichiers ne sont plus là.
     event.respondWith(
       fetch(request)
         .then(async (fresh) => {
-          if (fresh.ok) await keep(SHELL, "./", fresh.clone());
+          if (!fresh.ok) return (await caches.match("./")) ?? fresh; // mise à jour en cours
+          await keep(SHELL, "./", fresh.clone());
           return fresh;
         })
         .catch(async () => (await caches.match("./")) ?? Response.error()),

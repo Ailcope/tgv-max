@@ -312,3 +312,59 @@ describe("planLiveJourneys, ce qu'il promet", () => {
     expect(calls).toEqual(["A>Z"]);
   });
 });
+
+describe("planLiveJourneys, réglages du voyageur", () => {
+  // Le 2 part plus tôt et arrive plus tard que le 1 : il n'a d'intérêt que complet le 1.
+  const day = [train("1", ["A", "Z"], "09:00", "10:00"), train("2", ["A", "Z"], "08:50", "10:10")];
+
+  it("cherche des places pour tous les voyageurs, au lieu de trier après coup", async () => {
+    const { verify } = fakeVerifier({ "A>Z": { "1": 1, "2": 4 } });
+    const alone = await planLiveJourneys(day, "A", "Z", {}, verify);
+    expect(alone.journeys.map((j) => j.legs[0].trainNo)).toEqual(["1"]);
+    const four = await planLiveJourneys(day, "A", "Z", {}, verify, { minSeats: 4 });
+    expect(four.journeys.map((j) => j.legs[0].trainNo)).toEqual(["2"]);
+  });
+
+  it("dit quand il s'arrête aux premiers trajets", async () => {
+    const list = Array.from({ length: 5 }, (_, i) =>
+      train(String(i), ["A", "Z"], `1${i}:00`, `1${i}:30`),
+    );
+    const { verify } = fakeVerifier({ "A>Z": { "0": 1, "1": 1, "2": 1, "3": 1, "4": 1 } });
+    const short = await planLiveJourneys(list, "A", "Z", {}, verify, { target: 3 });
+    expect([short.journeys.length, short.truncated]).toEqual([3, true]);
+    const all = await planLiveJourneys(list, "A", "Z", {}, verify, { target: 9 });
+    expect([all.journeys.length, all.truncated]).toEqual([5, false]);
+  });
+
+  it("ne compte au budget que les vrais appels : relancer fait avancer", async () => {
+    const chain = [
+      train("1", ["A", "B"], "08:00", "09:00"),
+      train("2", ["B", "Z"], "09:30", "10:30"),
+      train("3", ["A", "C"], "11:00", "12:00"),
+      train("4", ["C", "Z"], "12:30", "13:30"),
+    ];
+    const memory = new Set<string>();
+    const { verify } = fakeVerifier({
+      "A>B": { "1": 2 },
+      "B>Z": { "2": 2 },
+      "A>C": { "3": 2 },
+      "C>Z": { "4": 2 },
+    });
+    const run = () =>
+      planLiveJourneys(
+        chain,
+        "A",
+        "Z",
+        {},
+        async (o, d) => {
+          memory.add(o + d);
+          return verify(o, d);
+        },
+        { budget: 2, known: (o, d) => memory.has(o + d) },
+      );
+    expect((await run()).complete).toBe(false);
+    const second = await run();
+    expect(second.complete).toBe(true);
+    expect(second.journeys).toHaveLength(2);
+  });
+});

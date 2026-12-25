@@ -75,4 +75,21 @@ describe("confirmDates", () => {
     expect(verify).toHaveBeenCalledTimes(1);
     expect(onDay).not.toHaveBeenCalled();
   });
+
+  it("redemande une fois, en dernier, une journée restée sans réponse", async () => {
+    const asked: string[] = [];
+    const seen: string[] = [];
+    await confirmDates(
+      byDate,
+      ["2027-01-05", "2027-01-06"],
+      (date) => async () => {
+        asked.push(date);
+        return asked.length === 1 ? null : { "1": 3, "2": 3 };
+      },
+      (date, day) => seen.push(`${date} ${day.source}`),
+      { concurrency: 1 },
+    );
+    expect(asked).toEqual(["2027-01-05", "2027-01-06", "2027-01-05"]);
+    expect(seen).toEqual(["2027-01-05 open", "2027-01-06 live", "2027-01-05 live"]);
+  });
 });

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { addDays, dateOnly, frDateFull, iso, isWeekend, nextSaturday, parseISO } from "@/lib/dates";
+import {
+  addDays,
+  dateOnly,
+  frDateFull,
+  iso,
+  isWeekend,
+  nextSaturday,
+  parisNow,
+  parseISO,
+  today,
+} from "@/lib/dates";
 
 describe("dates", () => {
   it("formats and parses ISO dates in local time", () => {
@@ -27,5 +37,22 @@ describe("dates", () => {
     expect(isWeekend("2026-07-04")).toBe(true); // Saturday
     expect(isWeekend("2026-07-05")).toBe(true); // Sunday
     expect(isWeekend("2026-07-06")).toBe(false); // Monday
+  });
+});
+
+describe("heure de Paris", () => {
+  it("prend le jour et l'heure de Paris, été comme hiver", () => {
+    expect(parisNow(new Date("2026-12-25T23:30:00Z"))).toEqual({
+      date: "2026-12-26",
+      time: "00:30",
+    });
+    expect(parisNow(new Date("2026-07-04T21:59:00Z"))).toEqual({
+      date: "2026-07-04",
+      time: "23:59",
+    });
+  });
+
+  it("ouvre la fenêtre de réservation au jour de Paris", () => {
+    expect(iso(today(new Date("2026-12-31T23:10:00Z")))).toBe("2027-01-01");
   });
 });

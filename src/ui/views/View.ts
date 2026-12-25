@@ -5,6 +5,8 @@ export interface View {
   readonly element: HTMLElement;
   /** Appelée chaque fois que l'écran devient visible (premier chargement, taille de la carte…). */
   activate(): void;
+  /** Appelée quand l'écran est quitté : il cesse d'interroger le relais. */
+  deactivate(): void;
   /**
    * Les paramètres qui décrivent la recherche en cours, tels qu'ils voyageront
    * dans l'adresse de la page.

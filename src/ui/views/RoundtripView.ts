@@ -1,8 +1,8 @@
 import type { FreePlacesRepository } from "@/data/FreePlacesRepository";
 import type { StationRepository } from "@/data/StationRepository";
 import type { TgvmaxRepository } from "@/data/TgvmaxRepository";
-import { confirmDates } from "@/domain/liveDates";
 import { stillToCome } from "@/domain/hours";
+import { confirmDates } from "@/domain/liveDates";
 import type { Verifier } from "@/domain/liveJourneys";
 import type { Train } from "@/domain/models";
 import {
@@ -15,7 +15,7 @@ import {
   type TrainsByDate,
 } from "@/domain/roundtrip";
 import { formatDuration, hhmmToMinutes } from "@/domain/time";
-import { addDays, frDateFull, iso, today } from "@/lib/dates";
+import { addDays, frDateFull, frTime, iso, today } from "@/lib/dates";
 import { Latest } from "@/lib/latest";
 import { pref, setPref } from "@/lib/prefs";
 import { prettyStation } from "@/lib/text";
@@ -23,12 +23,14 @@ import { createBoard, messageRow, pendingRows, trainRow } from "../components/bo
 import { createFilters } from "../components/filters";
 import { rememberedSelect } from "../components/options";
 import { segmented } from "../components/segmented";
+import { copyLinkButton } from "../components/share";
 import { StationPair } from "../components/StationPair";
 import { WINDOW_DAYS, windowDates } from "../components/windowCalendar";
-import { el, field } from "../dom";
+import { button, el, field } from "../dom";
 import type { View } from "./View";
 
 type Formula = "day" | "weekend" | "dates";
+type Side = "out" | "back";
 const FORMULAS: Formula[] = ["day", "weekend", "dates"];
 
 /** Combinaisons montrées en mode « Mes dates » : au-delà, on ne choisit plus. */
@@ -55,10 +57,25 @@ export class RoundtripView implements View {
   private readonly board = createBoard();
   private out: TrainsByDate = {};
   private back: TrainsByDate = {};
-  /** Journées encore à vérifier, et journées restées sans réponse. */
-  private pending = 0;
-  private unverified = 0;
+  /** Trains des deux sens d'après le jeu ouvert, `null` pendant le chargement. */
+  private source: Record<Side, TrainsByDate> | null = null;
+  /** Journées encore à vérifier, par sens. */
+  private todo: Record<Side, string[]> = { out: [], back: [] };
+  /** Journées vérifiables, et celles restées sans réponse (« out|2027-01-05 »). */
+  private total = 0;
+  private readonly unverified = new Set<string>();
+  /** Instant de la plus ancienne mesure utilisée. */
+  private measured = Infinity;
+  /** Combinaisons trouvées en mode « Mes dates ». */
+  private combos = 0;
   private started = false;
+  private visible = false;
+  /** Change quand l'écran est quitté : arrête ses vérifications. */
+  private visit = 0;
+  private verifying = -1;
+  private isCurrent: () => boolean = () => false;
+  /** Le lien ouvert désigne une gare absente du catalogue. */
+  private unknownStation = false;
   private readonly latest = new Latest();
 
   constructor(
@@ -171,12 +188,25 @@ export class RoundtripView implements View {
   }
 
   activate(): void {
-    if (this.started) return;
+    this.visible = true;
+    if (this.started) {
+      void this.verify();
+      return;
+    }
+    if (this.unknownStation) {
+      this.idle("Une gare de ce lien n'existe pas dans les données MAX. Choisissez-la à nouveau.");
+      return;
+    }
     if (!this.pair.fromValue && !this.pair.toValue) {
       const [from, to] = pref("trajet.dernier", "").split("|");
       this.pair.set(from, to);
     }
     if (this.pair.fromValue && this.pair.toValue) void this.run();
+  }
+
+  deactivate(): void {
+    this.visible = false;
+    this.visit += 1;
   }
 
   state(): Record<string, string> {
@@ -196,6 +226,10 @@ export class RoundtripView implements View {
 
   restore(params: Record<string, string>): void {
     this.pair.set(params.from, params.to);
+    this.unknownStation = Boolean(
+      (params.from && !this.pair.fromValue) || (params.to && !this.pair.toValue),
+    );
+    this.latest.cancel();
     if (FORMULAS.includes(params.formule as Formula)) {
       this.formula.value = params.formule as Formula;
     }
@@ -257,15 +291,20 @@ export class RoundtripView implements View {
     const wanted = this.wanted();
     if (!wanted.out.length || !wanted.back.length) {
       this.latest.cancel();
+      this.started = false;
       this.idle("Vérifiez vos dates : la fin d'une période doit suivre son début.");
       return;
     }
     const isCurrent = this.latest.begin();
+    this.isCurrent = isCurrent;
+    this.unknownStation = false;
     this.started = true;
+    this.verifying = -1;
+    this.source = null;
     this.out = {};
     this.back = {};
-    this.unverified = 0;
-    this.pending = 1;
+    this.unverified.clear();
+    this.measured = Infinity;
     this.render();
     try {
       const [out, back] = (
@@ -280,43 +319,61 @@ export class RoundtripView implements View {
         dates.filter(
           (d) => own[d]?.length && (this.formula.value !== "day" || Boolean(other[d]?.length)),
         );
-      const outDates = usable(wanted.out, out, back);
-      const backDates = usable(wanted.back, back, out);
-      this.pending = outDates.length + backDates.length;
-      this.render();
-      const verifyOn =
-        (date: string): Verifier =>
-        async (o, d) =>
-          (await this.freePlaces.day(o, d, date, isCurrent))?.byTrain ?? null;
-      const confirm = (
-        source: TrainsByDate,
-        dates: string[],
-        target: TrainsByDate,
-      ): Promise<void> =>
-        confirmDates(
-          source,
-          dates,
-          verifyOn,
-          (date, day) => {
-            if (day.trains.length) target[date] = day.trains;
-            if (day.source === "open") this.unverified += 1;
-            this.pending -= 1;
-            this.render();
-          },
-          { alive: isCurrent, concurrency: 2 },
-        );
-      await Promise.all([confirm(out, outDates, this.out), confirm(back, backDates, this.back)]);
+      this.source = { out, back };
+      this.todo = { out: usable(wanted.out, out, back), back: usable(wanted.back, back, out) };
+      this.total = this.todo.out.length + this.todo.back.length;
     } catch (e) {
       if (!isCurrent()) return;
-      this.pending = 0;
+      this.started = false; // un filtre ne doit pas conclure sur des données absentes
       this.board.busy(false);
       this.board.rows(
         messageRow("Les données SNCF ne répondent pas.", (e as Error).message, {
           label: "Réessayer",
-          onClick: () => void this.run(),
+          onClick: () => this.refresh(),
         }),
       );
+      this.board.note();
+      return;
     }
+    this.render();
+    await this.verify();
+  }
+
+  private refresh(): void {
+    this.freePlaces.retryNow();
+    void this.run();
+  }
+
+  /** Vérifie les journées restantes ; reprend là où l'on s'était arrêté. */
+  private async verify(): Promise<void> {
+    const { source, isCurrent, visit } = this;
+    if (!source || !this.visible || !isCurrent() || this.verifying === visit) return;
+    this.verifying = visit;
+    const alive = (): boolean => isCurrent() && this.visit === visit;
+    const verifyOn =
+      (date: string): Verifier =>
+      async (o, d) => {
+        const day = await this.freePlaces.day(o, d, date, alive);
+        if (day?.at && alive()) this.measured = Math.min(this.measured, day.at);
+        return day?.byTrain ?? null;
+      };
+    const confirm = (side: Side): Promise<void> =>
+      confirmDates(
+        source[side],
+        this.todo[side],
+        verifyOn,
+        (date, day) => {
+          // Une journée ratée peut être annoncée deux fois : on compte par date.
+          this[side][date] = day.trains;
+          if (day.source === "open") this.unverified.add(`${side}|${date}`);
+          else this.unverified.delete(`${side}|${date}`);
+          this.todo[side] = this.todo[side].filter((d) => d !== date);
+          this.render();
+        },
+        { alive, concurrency: 2 },
+      );
+    await Promise.all([confirm("out"), confirm("back")]);
+    if (alive()) this.verifying = -1;
   }
 
   private render(): void {
@@ -334,27 +391,48 @@ export class RoundtripView implements View {
         : this.formula.value === "weekend"
           ? this.weekendRows(out, back)
           : this.datedRows(out, back);
-    const busy = this.pending > 0;
+    const pending = this.todo.out.length + this.todo.back.length;
+    const busy = !this.source || pending > 0;
     this.board.title(`${prettyStation(from)} ⇄ ${prettyStation(to)}`);
     this.board.busy(busy);
-    const tail = busy
-      ? pendingRows(rows.length ? 1 : 3)
-      : rows.length
-        ? []
-        : [
-            messageRow(
-              "Aucun aller-retour à 0 € avec ces réglages.",
-              "Essayez une autre formule, ou cherchez l'aller et le retour séparément dans Trajet, avec correspondance.",
-            ),
-          ];
+    const tail = busy ? pendingRows(rows.length ? 1 : 3) : rows.length ? [] : [this.nothing()];
     this.board.rows(...rows, ...tail);
+    if (busy) {
+      this.board.note(
+        this.source
+          ? `Vérification en direct, encore ${pending} journée${pending > 1 ? "s" : ""}…`
+          : "Chargement des trains…",
+      );
+      return;
+    }
+    const missed = this.unverified.size;
     this.board.note(
-      busy
-        ? `Vérification en direct, encore ${this.pending} journée${this.pending > 1 ? "s" : ""}…`
-        : this.unverified
-          ? `${this.unverified} journée${this.unverified > 1 ? "s" : ""} sans vérification en direct : il peut manquer des places.`
-          : "Toutes les journées ont été vérifiées en direct.",
+      this.formula.value === "dates" && this.combos > MAX_COMBOS
+        ? `Les ${MAX_COMBOS} premières combinaisons sur ${this.combos} : resserrez vos dates pour voir les autres. `
+        : null,
+      missed
+        ? `${missed} journée${missed > 1 ? "s" : ""} sans vérification en direct : il peut manquer des places. `
+        : this.total && this.measured < Infinity
+          ? `Toutes les journées ont été vérifiées en direct, la plus ancienne à ${frTime(new Date(this.measured))}. `
+          : null,
+      button(missed ? "Revérifier" : "Actualiser", "link", () => this.refresh()),
+      copyLinkButton(),
     );
+  }
+
+  /** Pourquoi il n'y a rien : pas de train, pas de réponse, ou pas de place. */
+  private nothing(): HTMLElement {
+    const elsewhere =
+      "Essayez une autre formule, ou cherchez l'aller et le retour séparément dans Trajet, avec correspondance.";
+    if (!this.total) {
+      return messageRow("Aucun train direct dans les deux sens sur ces dates.", elsewhere);
+    }
+    return this.unverified.size
+      ? messageRow(
+          "Aucun aller-retour confirmé avec ces réglages.",
+          "Tout n'a pas pu être vérifié : il reste peut-être des places.",
+        )
+      : messageRow("Aucun aller-retour à 0 € avec ces réglages.", elsewhere);
   }
 
   private dayRows(out: TrainsByDate, back: TrainsByDate): HTMLElement[] {
@@ -382,7 +460,12 @@ export class RoundtripView implements View {
   private datedRows(out: TrainsByDate, back: TrainsByDate): HTMLElement[] {
     const journeys = (by: TrainsByDate): Record<string, ReturnType<typeof asJourney>[]> =>
       Object.fromEntries(Object.entries(by).map(([d, list]) => [d, list.map(asJourney)]));
-    return planDatedTrips(journeys(out), journeys(back), { minNights: Number(this.nights.value) })
+    const trips = planDatedTrips(journeys(out), journeys(back), {
+      minNights: Number(this.nights.value),
+      maxResults: Infinity,
+    });
+    this.combos = trips.length;
+    return trips
       .slice(0, MAX_COMBOS)
       .map((t) =>
         group(

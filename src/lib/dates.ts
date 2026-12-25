@@ -29,9 +29,27 @@ export function frDateFull(s: string): string {
   });
 }
 
-/** Heure locale, `"15:42"`. */
+const PARIS = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Paris",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/**
+ * Un instant vu de Paris : `{ date: "2027-01-05", time: "08:03" }`. Les horaires
+ * et la fenêtre de réservation sont à cette heure-là, où que soit le visiteur.
+ */
+export function parisNow(now: Date = new Date()): { date: string; time: string } {
+  const [date, time] = PARIS.format(now).split(" ");
+  return { date, time };
+}
+
+/** Heure de Paris, `"15:42"`. */
 export function frTime(d: Date): string {
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return parisNow(d).time;
 }
 
 /** Local `Date` → `"YYYY-MM-DD"` (no UTC shift). */
@@ -39,11 +57,9 @@ export function iso(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** Today at local midnight. */
-export function today(): Date {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
+/** Le jour en cours à Paris, à minuit dans le fuseau du navigateur. */
+export function today(now: Date = new Date()): Date {
+  return parseISO(parisNow(now).date);
 }
 
 export function addDays(d: Date, n: number): Date {

@@ -95,6 +95,12 @@ describe("planDatedTrips", () => {
     expect(trips).toEqual([]);
   });
 
+  it("refuse un retour parti avant l'arrivée d'un train de nuit, le lendemain", () => {
+    const night = { "2026-09-07": [j("21:00", "06:30")] };
+    expect(planDatedTrips(night, { "2026-09-08": [j("06:00", "09:00")] })).toEqual([]);
+    expect(planDatedTrips(night, { "2026-09-08": [j("07:00", "09:00")] })).toHaveLength(1);
+  });
+
   it("accepte l'aller-retour dans la journée quand l'ordre tient", () => {
     const trips = planDatedTrips(
       { "2026-09-07": [j("07:00", "09:00")] },

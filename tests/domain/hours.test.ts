@@ -62,7 +62,7 @@ describe("trainWithinHours", () => {
 });
 
 describe("stillToCome", () => {
-  const now = new Date(2026, 8, 8, 16, 5);
+  const now = new Date("2026-09-08T14:05:00Z"); // 16:05 à Paris, où que tourne le test
 
   it("écarte les trains du jour déjà partis", () => {
     const list = [train("16:04", "18:00"), train("16:05", "18:00"), train("20:00", "22:00")];

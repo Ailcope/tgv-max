@@ -29,7 +29,14 @@ export class StationMap {
     host: HTMLElement,
     private readonly stations: StationRepository,
   ) {
-    this.map = L.map(host, { preferCanvas: true, zoomSnap: 0.25 }).fitBounds(FRANCE);
+    const animate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.map = L.map(host, {
+      preferCanvas: true,
+      zoomSnap: 0.25,
+      zoomAnimation: animate,
+      fadeAnimation: animate,
+      inertia: animate,
+    }).fitBounds(FRANCE);
     L.tileLayer(TILES, { maxZoom: 14, attribution: "© OpenStreetMap" }).addTo(this.map);
     void loadRailNetwork()
       .then((data) => {

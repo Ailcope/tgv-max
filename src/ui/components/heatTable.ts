@@ -18,16 +18,6 @@ export class HeatTable {
     );
   }
 
-  error(message: string): void {
-    clear(this.element).append(
-      el("p", {
-        class: "cal-note",
-        role: "alert",
-        text: `Les données SNCF ne répondent pas (${message}).`,
-      }),
-    );
-  }
-
   render(counts: StationDateCount[], dates: string[], heading: string): void {
     const rows = buildHeatmap(counts, dates, ROWS);
     clear(this.element);
