@@ -6,6 +6,8 @@ import { clear, el } from "../dom";
 export interface DayMark {
   trains: number;
   source: DaySource;
+  /** L'export de la SNCF annonce-t-il des trains directs ce jour-là ? */
+  listed: boolean;
 }
 
 const WEEKDAYS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
@@ -79,7 +81,9 @@ export class WindowCalendar {
       ? `${mark.trains} train${mark.trains > 1 ? "s" : ""} direct${mark.trains > 1 ? "s" : ""}`
       : mark.source === "open"
         ? "places inconnues"
-        : "aucune place en train direct";
+        : mark.listed
+          ? "aucune place en train direct"
+          : "aucun train direct annoncé";
     const label = `${frDateFull(date)}, ${what}${mark.source === "open" ? ", non vérifié" : ""}`;
     cell.setAttribute("aria-label", label);
     cell.title = label;

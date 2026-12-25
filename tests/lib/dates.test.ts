@@ -4,6 +4,7 @@ import {
   dateOnly,
   frDateFull,
   iso,
+  isStale,
   isWeekend,
   nextSaturday,
   parisNow,
@@ -54,5 +55,15 @@ describe("heure de Paris", () => {
 
   it("ouvre la fenêtre de réservation au jour de Paris", () => {
     expect(iso(today(new Date("2026-12-31T23:10:00Z")))).toBe("2027-01-01");
+  });
+});
+
+describe("isStale", () => {
+  const at = (s: string): number => Date.parse(s);
+  it("tient une demi-heure, et jamais d'un jour sur l'autre", () => {
+    const noon = at("2026-12-25T12:00:00+01:00");
+    expect(isStale(noon, at("2026-12-25T12:29:00+01:00"))).toBe(false);
+    expect(isStale(noon, at("2026-12-25T12:31:00+01:00"))).toBe(true);
+    expect(isStale(at("2026-12-25T23:55:00+01:00"), at("2026-12-26T00:05:00+01:00"))).toBe(true);
   });
 });

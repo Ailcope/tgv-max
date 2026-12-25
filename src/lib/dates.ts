@@ -62,6 +62,14 @@ export function today(now: Date = new Date()): Date {
   return parseISO(parisNow(now).date);
 }
 
+/** Âge au-delà duquel un écran retrouvé repart de zéro. */
+const STALE_MS = 30 * 60_000;
+
+/** Ce qui a été chargé à cet instant est-il à refaire ? Trop vieux, ou de la veille. */
+export function isStale(since: number, now: number = Date.now()): boolean {
+  return now - since > STALE_MS || parisNow(new Date(since)).date !== parisNow(new Date(now)).date;
+}
+
 export function addDays(d: Date, n: number): Date {
   const x = new Date(d);
   x.setDate(x.getDate() + n);

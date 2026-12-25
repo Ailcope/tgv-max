@@ -1,5 +1,5 @@
 import type { TgvmaxRepository } from "@/data/TgvmaxRepository";
-import { frDateTime, iso, today } from "@/lib/dates";
+import { frDateTime, isStale } from "@/lib/dates";
 import { THEME_LABELS, themeChoice, toggleTheme } from "@/lib/theme";
 import { buildHash, parseHash, resolveLegacy, sameHash } from "@/lib/urlState";
 import { button, clear, el } from "@/ui/dom";
@@ -12,8 +12,8 @@ import type { View } from "@/ui/views/View";
  */
 export class App {
   private readonly links = new Map<string, HTMLElement>();
-  /** Jour affiché : un onglet laissé ouvert la nuit doit repartir du bon jour. */
-  private day = iso(today());
+  /** Dernière ouverture d'un écran : un onglet retrouvé le lendemain est à rafraîchir. */
+  private since = Date.now();
 
   constructor(
     private readonly root: HTMLElement,
@@ -49,8 +49,7 @@ export class App {
     this.mountFooter();
     window.addEventListener("hashchange", () => this.activate());
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState !== "visible" || this.day === iso(today())) return;
-      this.activate();
+      if (document.visibilityState === "visible" && isStale(this.since)) this.activate();
     });
     this.activate();
   }
@@ -58,7 +57,7 @@ export class App {
   private activate(): void {
     const { id, params } = resolveLegacy(parseHash(location.hash));
     const current = this.views.find((v) => v.id === id) ?? this.views[0];
-    this.day = iso(today());
+    this.since = Date.now();
     for (const view of this.views) {
       const isActive = view === current;
       const link = this.links.get(view.id);

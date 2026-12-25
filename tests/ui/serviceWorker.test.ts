@@ -93,6 +93,17 @@ describe("service worker", () => {
     expect(await sw.go("/")).toBe("la page");
   });
 
+  it("laisse passer une redirection au lieu de servir la page gardée", async () => {
+    online("/", "la page");
+    await sw.go("/");
+    sw.network.set(`${ORIGIN}/`, () => {
+      const res = new Response("redirection");
+      Object.defineProperties(res, { type: { value: "opaqueredirect" }, ok: { value: false } });
+      return res;
+    });
+    expect(await sw.go("/")).toBe("redirection");
+  });
+
   it("ne garde jamais une réponse du relais", async () => {
     online("/freeplaces/x", "places");
     expect(await sw.go("/freeplaces/x", "cors")).toBeNull();

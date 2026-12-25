@@ -6,7 +6,7 @@ import { stillToCome, trainWithinHours, withinHours } from "@/domain/hours";
 import { confirmDates, type DayAvailability } from "@/domain/liveDates";
 import { planLiveJourneys, type LiveResult, type Verifier } from "@/domain/liveJourneys";
 import { asJourney, groupByDate, type TrainsByDate } from "@/domain/roundtrip";
-import { frDateFull, frTime, iso, today } from "@/lib/dates";
+import { frDateFull, frTime, iso, isStale, today } from "@/lib/dates";
 import { Latest } from "@/lib/latest";
 import { isPinned, pinnedTrips, togglePinnedTrip, tripKey, type Trip } from "@/lib/pinned";
 import { pref, setPref } from "@/lib/prefs";
@@ -63,6 +63,7 @@ export class TripView implements View {
   private byDate: TrainsByDate | null = null;
   /** Pourquoi ces trains n'ont pas pu être chargés. */
   private failure: string | null = null;
+  private loadedAt = 0;
   private isCurrent: () => boolean = () => false;
   /** L'écran est-il affiché ? Quitté, il n'interroge plus personne. */
   private visible = false;
@@ -157,8 +158,7 @@ export class TripView implements View {
   activate(): void {
     this.visible = true;
     if (this.trip) {
-      // Ouvert depuis la veille : la fenêtre a glissé, tout est à refaire.
-      if (this.days.size && !this.days.has(iso(today())) && this.verifying < 0) void this.run();
+      if (isStale(this.loadedAt)) void this.run();
       else {
         this.renderDay();
         void this.verify();
@@ -180,6 +180,7 @@ export class TripView implements View {
   deactivate(): void {
     this.visible = false;
     this.visit += 1;
+    this.verifying = -1;
     this.stopVia();
   }
 
@@ -235,6 +236,7 @@ export class TripView implements View {
     const isCurrent = this.latest.begin();
     this.unknownStation = false;
     this.isCurrent = isCurrent;
+    this.loadedAt = Date.now();
     this.verifying = -1;
     this.measured = new Map();
     this.trip = { from, to };
@@ -332,7 +334,11 @@ export class TripView implements View {
   private markDay(date: string): void {
     const day = this.days.get(date);
     if (!day) return;
-    this.calendar.mark(date, { trains: this.countTrains(day), source: day.source });
+    this.calendar.mark(date, {
+      trains: this.countTrains(day),
+      source: day.source,
+      listed: Boolean(this.byDate?.[date]?.length),
+    });
   }
 
   /** Un train qui dessert deux gares de la ville ne compte qu'une fois. */

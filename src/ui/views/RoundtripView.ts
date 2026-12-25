@@ -15,7 +15,7 @@ import {
   type TrainsByDate,
 } from "@/domain/roundtrip";
 import { formatDuration, hhmmToMinutes } from "@/domain/time";
-import { addDays, frDateFull, frTime, iso, today } from "@/lib/dates";
+import { addDays, frDateFull, frTime, iso, isStale, today } from "@/lib/dates";
 import { Latest } from "@/lib/latest";
 import { pref, setPref } from "@/lib/prefs";
 import { prettyStation } from "@/lib/text";
@@ -73,6 +73,7 @@ export class RoundtripView implements View {
   /** Change quand l'écran est quitté : arrête ses vérifications. */
   private visit = 0;
   private verifying = -1;
+  private loadedAt = 0;
   private isCurrent: () => boolean = () => false;
   /** Le lien ouvert désigne une gare absente du catalogue. */
   private unknownStation = false;
@@ -190,7 +191,8 @@ export class RoundtripView implements View {
   activate(): void {
     this.visible = true;
     if (this.started) {
-      void this.verify();
+      if (isStale(this.loadedAt)) void this.run();
+      else void this.verify();
       return;
     }
     if (this.unknownStation) {
@@ -207,6 +209,7 @@ export class RoundtripView implements View {
   deactivate(): void {
     this.visible = false;
     this.visit += 1;
+    this.verifying = -1;
   }
 
   state(): Record<string, string> {
@@ -297,6 +300,7 @@ export class RoundtripView implements View {
     }
     const isCurrent = this.latest.begin();
     this.isCurrent = isCurrent;
+    this.loadedAt = Date.now();
     this.unknownStation = false;
     this.started = true;
     this.verifying = -1;

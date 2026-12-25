@@ -7,7 +7,7 @@ import { confirmDay } from "@/domain/liveJourneys";
 import type { Train } from "@/domain/models";
 import { fastestMinutes, groupByStation, type StationGroup } from "@/domain/stationGroups";
 import { formatDuration } from "@/domain/time";
-import { addDays, frDateFull, iso, nextSaturday, today } from "@/lib/dates";
+import { addDays, frDateFull, iso, isStale, nextSaturday, today } from "@/lib/dates";
 import { Latest } from "@/lib/latest";
 import { pref, setPref } from "@/lib/prefs";
 import { prettyStation } from "@/lib/text";
@@ -64,6 +64,7 @@ export class ExploreView implements View {
   private checking = new Set<string>();
   private loadedKey = "";
   private loading = false;
+  private loadedAt = 0;
   /** Change quand l'écran est quitté : arrête ses vérifications. */
   private visit = 0;
   /** Le lien ouvert désigne une gare absente du catalogue. */
@@ -174,6 +175,7 @@ export class ExploreView implements View {
 
   activate(): void {
     if (!this.picker.value && !this.unknownStation) this.picker.set(pref("explorer.gare", ""));
+    if (this.loadedKey && isStale(this.loadedAt)) this.loadedKey = "";
     void this.run();
   }
 
@@ -285,6 +287,7 @@ export class ExploreView implements View {
     }
     const isCurrent = this.latest.begin();
     this.loadedKey = key;
+    this.loadedAt = Date.now();
     this.loading = true;
     this.groups = [];
     this.checked = new Map();
@@ -451,6 +454,7 @@ export class ExploreView implements View {
         this.map.onPick = (s) => this.open(s, this.dateInput.value);
       } catch {
         if (this.display.value !== "carte") return;
+        this.loadedKey = ""; // le message efface la liste : elle sera à refaire
         this.say(
           "La carte n'a pas pu se charger.",
           "Vérifiez votre connexion, ou passez à la liste.",

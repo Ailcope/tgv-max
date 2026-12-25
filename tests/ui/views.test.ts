@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FreePlacesRepository } from "@/data/FreePlacesRepository";
 import { StationRepository } from "@/data/StationRepository";
 import type { TgvmaxRepository } from "@/data/TgvmaxRepository";
@@ -106,6 +106,15 @@ beforeEach(() => {
   document.body.replaceChildren();
   hourFilter.set({ after: 0, before: 0 });
 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Avance l'horloge sans toucher aux minuteries : l'onglet est resté ouvert. */
+const clock = (instant: string): void => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(instant) });
+};
 
 describe("Trajet", () => {
   const mount = (repo: TgvmaxRepository, places: FreePlacesRepository, date = day(1)): TripView => {
@@ -270,6 +279,117 @@ describe("Trajet", () => {
   });
 });
 
+describe("onglet laissé ouvert", () => {
+  const leave = (view: { element: HTMLElement; activate(): void; deactivate(): void }): void => {
+    view.deactivate();
+    view.activate();
+  };
+  const fresh = relay(async (_o, _d, date) => ({
+    ...seats(date, { "6601": 4, "6602": 4 }),
+    at: Date.now(),
+  }));
+
+  it("Trajet repart du jour, sans les trains de la veille", async () => {
+    clock("2026-12-25T07:00:00+01:00");
+    const load = vi.fn(async () => window31.map((_, i) => train(day(i))));
+    const view = new TripView(data({ windowTrainsAny: load }), stations, fresh.repo);
+    view.restore({ from: PARIS, to: LYON, date: day(0) });
+    view.activate();
+    await flush();
+    expect(text(view.element, ".board-aside")).toBe("vendredi 25 décembre");
+    clock("2026-12-26T09:00:00+01:00");
+    leave(view);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(text(view.element, ".board-aside")).toBe("samedi 26 décembre");
+    expect(text(view.element, ".board-note")).not.toContain("07:00");
+    expect(view.element.querySelector(".day")?.textContent).toContain("26/12");
+  });
+
+  it("Aller-retour recharge aussi", async () => {
+    clock("2026-12-25T07:00:00+01:00");
+    const load = vi.fn(async (from: string) =>
+      window31.map((_, i) => (from === PARIS ? train(day(i)) : back(day(i)))),
+    );
+    const view = new RoundtripView(data({ windowTrainsAny: load }), stations, fresh.repo);
+    view.restore({ from: PARIS, to: LYON, formule: "day" });
+    view.activate();
+    await flush(80);
+    expect(text(view.element, ".row-group h3")).toContain("vendredi 25 décembre");
+    clock("2026-12-26T09:00:00+01:00");
+    leave(view);
+    await flush(80);
+    expect(text(view.element, ".row-group h3")).toContain("dimanche 27 décembre");
+  });
+
+  it("Où partir retire les trains partis depuis", async () => {
+    clock("2026-12-26T07:00:00+01:00");
+    const load = vi.fn(async () => [
+      train("2026-12-26", "6601"),
+      train("2026-12-26", "6603", { departure: "20:00", arrival: "22:00" }),
+    ]);
+    const view = new ExploreView(data({ stationTrainsAny: load }), stations, fresh.repo);
+    view.restore({ mode: "from", station: PARIS, date: "2026-12-26", vue: "liste" });
+    view.activate();
+    await flush();
+    expect(text(view.element, ".board-rows")).toContain("2 trains");
+    clock("2026-12-26T10:00:00+01:00");
+    leave(view);
+    await flush();
+    expect(text(view.element, ".board-rows")).toContain("1 train,");
+  });
+
+  it("un aller-retour entre écrans ne recharge rien", async () => {
+    const load = vi.fn(async () => [train(day(1))]);
+    const view = new TripView(data({ windowTrainsAny: load }), stations, fresh.repo);
+    view.restore({ from: PARIS, to: LYON, date: day(1) });
+    view.activate();
+    await flush();
+    leave(view);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Trajet, calendrier", () => {
+  it("dit « annoncé » quand l'export ne liste aucun direct ce jour-là", async () => {
+    const view = new TripView(
+      data({ windowTrainsAny: async () => [train(day(1))] }),
+      stations,
+      open().repo,
+    );
+    view.restore({ from: PARIS, to: LYON, date: day(1) });
+    view.activate();
+    await flush();
+    const cells = view.element.querySelectorAll(".day");
+    expect(cells[30].getAttribute("aria-label")).toContain("aucun train direct annoncé");
+    expect(cells[1].getAttribute("aria-label")).toContain("1 train direct");
+  });
+
+  it("sa note suit les filtres après un départ en pleine vérification", async () => {
+    let asked = 0;
+    const { repo } = relay((_o, _d, date) => {
+      if (date === day(2)) return Promise.resolve(seats(date, { "6601": 1 }));
+      asked += 1;
+      if (asked === 1) return Promise.resolve(null); // ratée, elle sera redemandée
+      return new Promise(() => undefined);
+    });
+    const list = [train(day(1), "6601", { hasMaxSeat: true }), train(day(2))];
+    const view = new TripView(data({ windowTrainsAny: async () => list }), stations, repo);
+    document.body.append(view.element);
+    view.restore({ from: PARIS, to: LYON, date: day(1) });
+    view.activate();
+    await flush();
+    view.deactivate();
+    view.activate();
+    await flush();
+    expect(text(view.element, ".cal-note")).toContain("2 jours avec un train direct");
+    choose(view.element, "2 voyageurs");
+    expect(view.element.querySelectorAll(".day.has-trains")).toHaveLength(1);
+    expect(text(view.element, ".cal-note")).toContain("1 jour avec un train direct");
+  });
+});
+
 describe("Où partir", () => {
   const mount = (
     repo: TgvmaxRepository,
@@ -315,6 +435,22 @@ describe("Où partir", () => {
     await flush();
     expect(visible(view)).toContain("Les données SNCF ne répondent pas");
     expect(visible(view)).toContain("Réessayer");
+  });
+
+  it("après une carte qui ne charge pas, la liste s'affiche", async () => {
+    vi.doMock("@/ui/map/StationMap", () => {
+      throw new Error("fichier retiré");
+    });
+    const view = mount(data({ stationTrainsAny: async () => [train(day(1))] }), open().repo, {
+      vue: "carte",
+    });
+    await flush();
+    expect(visible(view)).toContain("La carte n'a pas pu se charger");
+    byLabel(view.element, "Liste")?.click();
+    await flush();
+    vi.doUnmock("@/ui/map/StationMap");
+    expect(visible(view)).toContain("Lyon");
+    expect(visible(view)).not.toContain("La carte n'a pas pu");
   });
 
   it("sans gare, dit quoi faire même sur « 31 jours »", async () => {

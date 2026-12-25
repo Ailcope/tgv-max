@@ -113,6 +113,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then(async (fresh) => {
+          if (fresh.type === "opaqueredirect") return fresh; // au navigateur de la suivre
           if (!fresh.ok) return (await caches.match("./")) ?? fresh; // mise à jour en cours
           await keep(SHELL, "./", fresh.clone());
           return fresh;
