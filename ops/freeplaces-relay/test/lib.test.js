@@ -7,6 +7,7 @@ import {
   addDays,
   createHandler,
   createService,
+  RefusedError,
   inWindow,
   parisToday,
 } from "../lib.js";
@@ -65,7 +66,7 @@ test("GET valide : 200, cache, un seul appel amont", async () => {
   assert.equal(a.status, 200);
   assert.deepEqual(b.body, a.body);
   assert.equal(calls, 1);
-  assert.match(a.headers.get("cache-control"), /max-age=1200/);
+  assert.match(a.headers.get("cache-control"), /max-age=60$/);
   await s.close();
 });
 
@@ -174,5 +175,22 @@ test("échec amont : 502, non mis en cache, la file continue", async () => {
   const p = q("FRPLY", "FRLPD", "2026-12-25");
   assert.equal((await s.get(p)).status, 502);
   assert.equal((await s.get(p)).status, 200);
+  await s.close();
+});
+
+test("seules les lectures passent ; un refus amont rend 404, sans cache", async () => {
+  const s = await start(async () => {
+    throw new RefusedError(400);
+  });
+  for (const method of ["POST", "PUT", "DELETE"]) {
+    const res = await fetch(`http://127.0.0.1:${s.port}${q("FRPLY", "FRLPD", "2026-12-24")}`, {
+      method,
+    });
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get("allow"), "GET, OPTIONS");
+  }
+  const refused = await s.get(q("FRPLY", "FRLPD", "2026-12-24"));
+  assert.equal(refused.status, 404);
+  assert.equal(refused.headers.get("cache-control"), "no-store");
   await s.close();
 });

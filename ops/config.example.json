@@ -27,7 +27,7 @@
   "freeplaces": {
     "relay_url": "http://127.0.0.1:8099",
     "threshold": 5,
-    "horizon_days": 14
+    "horizon_days": 31
   },
 
   "mail": {

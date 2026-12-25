@@ -24,7 +24,7 @@ export default tseslint.config(
     // service en ligne de commande a le droit de journaliser sur la sortie.
     files: ["ops/**/*.js"],
     languageOptions: {
-      globals: { process: "readonly", console: "readonly", URL: "readonly", fetch: "readonly" },
+      globals: { process: "readonly", console: "readonly", URL: "readonly", fetch: "readonly", AbortController: "readonly", clearTimeout: "readonly" },
     },
     rules: { "no-console": "off" },
   },

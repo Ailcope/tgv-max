@@ -19,3 +19,5 @@ jobs:
       - run: npm run lint
       - run: npm run test
       - run: npm run build
+      - run: python3 -m unittest discover -s ops -p 'test_*.py'
+      - run: npm test --prefix ops/freeplaces-relay

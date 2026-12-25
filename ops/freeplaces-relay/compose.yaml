@@ -29,6 +29,9 @@ services:
       HOST: 192.168.1.211
       PORT: "8099"
       TTL_MINUTES: "20"
+      # Le site passe par son propre nginx (même origine) : personne d'autre n'a
+      # à faire appeler le relais par ses visiteurs.
+      ALLOW_ORIGIN: https://tgv.mathys.cc
     volumes:
       - ./:/app:ro
     # Firefox peut laisser un lien « lock » orphelin dans son dossier

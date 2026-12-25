@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node relay.js",
-    "test": "node --test test/"
+    "test": "node --test --test-timeout=20000 \"test/*.test.js\""
   },
   "dependencies": {
     "playwright": "1.66.1"
