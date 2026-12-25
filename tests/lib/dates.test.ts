@@ -5,7 +5,6 @@ import {
   frDateFull,
   iso,
   isStale,
-  isWeekend,
   nextSaturday,
   parisNow,
   parseISO,
@@ -32,12 +31,6 @@ describe("dates", () => {
   it("finds the upcoming Saturday", () => {
     expect(iso(nextSaturday(new Date(2026, 6, 1)))).toBe("2026-07-04"); // Wed → Sat
     expect(iso(nextSaturday(new Date(2026, 6, 4)))).toBe("2026-07-04"); // Sat → same day
-  });
-
-  it("detects weekends", () => {
-    expect(isWeekend("2026-07-04")).toBe(true); // Saturday
-    expect(isWeekend("2026-07-05")).toBe(true); // Sunday
-    expect(isWeekend("2026-07-06")).toBe(false); // Monday
   });
 });
 

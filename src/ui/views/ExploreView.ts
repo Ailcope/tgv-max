@@ -13,7 +13,6 @@ import { pref, setPref } from "@/lib/prefs";
 import { prettyStation } from "@/lib/text";
 import { createBoard, messageRow, pendingRows, trainRow } from "../components/board";
 import { createFilters } from "../components/filters";
-import { HeatTable } from "../components/heatTable";
 import { hourFields, hourFilter } from "../components/hours";
 import { rememberedSelect } from "../components/options";
 import { segmented } from "../components/segmented";
@@ -25,7 +24,7 @@ import type { StationMap } from "../map/StationMap";
 import type { View } from "./View";
 
 type Mode = "from" | "to";
-type Display = "liste" | "carte" | "mois";
+type Display = "liste" | "carte";
 
 /** Gares vérifiées d'office en arrivant à l'écran ; au-delà, à l'ouverture. */
 const AUTO_CHECKS = 12;
@@ -52,7 +51,6 @@ export class ExploreView implements View {
   private readonly mapHost = el("div", { class: "map" });
   private readonly mapNote = el("p", { class: "cal-note" });
   private readonly mapBox = el("div", { class: "map-box" }, [this.mapHost, this.mapNote]);
-  private readonly heat = new HeatTable((station, date) => this.open(station, date));
   private map?: StationMap;
 
   private groups: StationGroup[] = [];
@@ -100,7 +98,6 @@ export class ExploreView implements View {
       [
         ["liste", "Liste"],
         ["carte", "Carte"],
-        ["mois", "31 jours"],
       ],
       "liste",
       () => void this.run(),
@@ -167,7 +164,7 @@ export class ExploreView implements View {
         this.display.element,
         this.filters.element,
       ]),
-      el("div", { class: "main" }, [this.board.element, this.mapBox, this.heat.element]),
+      el("div", { class: "main" }, [this.board.element, this.mapBox]),
     ]);
     this.layout();
     this.idle();
@@ -187,7 +184,7 @@ export class ExploreView implements View {
     return {
       mode: this.mode.value,
       station: this.picker.value ?? "",
-      date: this.display.value === "mois" ? "" : this.dateInput.value,
+      date: this.dateInput.value,
       vue: this.display.value,
     };
   }
@@ -197,9 +194,8 @@ export class ExploreView implements View {
     if (params.station) this.picker.set(params.station);
     this.unknownStation = Boolean(params.station && !this.picker.value);
     if (windowDates().includes(params.date)) this.dateInput.value = params.date;
-    if (params.vue === "liste" || params.vue === "carte" || params.vue === "mois") {
-      this.display.value = params.vue;
-    }
+    // « mois » était un tableau tiré du seul export de la SNCF, retiré le 25/12/2026.
+    if (params.vue) this.display.value = params.vue === "carte" ? "carte" : "liste";
   }
 
   private setDate(d: Date): void {
@@ -222,16 +218,13 @@ export class ExploreView implements View {
     this.board.kind(to ? "arrivals" : "departures");
     this.board.element.hidden = display !== "liste";
     this.mapBox.hidden = display !== "carte";
-    this.heat.element.hidden = display !== "mois";
-    this.dateRow.hidden = display === "mois";
     this.filters.element.hidden = display !== "liste";
   }
 
-  /** Un message prend la place de l'affichage choisi, carte et tableau compris. */
+  /** Un message prend la place de l'affichage choisi, carte comprise. */
   private say(message: string, why?: string, onRetry?: () => void): void {
     this.board.element.hidden = false;
     this.mapBox.hidden = true;
-    this.heat.element.hidden = true;
     this.board.busy(false);
     this.board.rows(messageRow(message, why, onRetry && { label: "Réessayer", onClick: onRetry }));
     this.board.note();
@@ -265,7 +258,6 @@ export class ExploreView implements View {
     const date = this.dateInput.value;
     if (!station) return this.idle();
     this.unknownStation = false;
-    if (this.display.value === "mois") return this.runMonth(station);
     const title =
       this.mode.value === "to"
         ? `Arrivées à ${prettyStation(station)}`
@@ -312,26 +304,6 @@ export class ExploreView implements View {
     this.loading = false;
     this.renderList();
     if (this.display.value === "carte") await this.drawMap(station);
-  }
-
-  private async runMonth(station: string): Promise<void> {
-    const isCurrent = this.latest.begin();
-    this.loadedKey = "";
-    this.loading = false;
-    this.heat.loading();
-    try {
-      const counts = await this.repo.countsByStationAndDate(station, this.mode.value);
-      if (!isCurrent()) return;
-      this.heat.render(
-        counts,
-        windowDates(),
-        this.mode.value === "to" ? "Gare de départ" : "Destination",
-      );
-    } catch (e) {
-      if (!isCurrent()) return;
-      this.board.title("31 jours");
-      this.say("Les données SNCF ne répondent pas.", (e as Error).message, () => void this.run());
-    }
   }
 
   /** Les gares à montrer : filtres horaires et de durée, puis tri choisi. */

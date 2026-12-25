@@ -20,7 +20,7 @@ est la **flexibilité** (voyages illimités).
 | Écran            | À quoi ça sert                                                                                                                                                             |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Trajet**       | Les 31 jours réservables d'un trajet, vérifiés en direct jour après jour, puis les trains du jour choisi. Sans direct, la recherche passe aux correspondances (jusqu'à 3). |
-| **Où partir**    | Tout ce qui part d'une gare, ou y mène, un jour donné : en liste, sur la carte du réseau ferré, ou gare par gare sur 31 jours.                                             |
+| **Où partir**    | Tout ce qui part d'une gare, ou y mène, un jour donné : en liste ou sur la carte du réseau ferré.                                                                          |
 | **Aller-retour** | Dans la journée, le week-end, ou entre des dates choisies, avec des places dans les deux sens.                                                                             |
 
 L'adresse de la page porte la recherche : elle se partage et se met en favori. Les liens
@@ -107,7 +107,7 @@ Tests unitaires ciblant la logique pure et le contrat de la couche data :
 npm test
 ```
 
-- `domain/` : durées, niveaux de heatmap, agrégation, algos aller-retour (jour & week-end).
+- `domain/` : durées, correspondances, vérification en direct, algos aller-retour (jour & week-end).
 - `lib/` : dates, format, normalisation de texte.
 - `data/` : construction d'URL + pagination du client (avec un `fetch` factice injecté),
   builders ODSQL, recherche de gares.

@@ -2,21 +2,6 @@
  * Date helpers working with local `Date` objects and ISO `"YYYY-MM-DD"` strings.
  * All pure; no timezone surprises (local midnight is used consistently).
  */
-const MONTHS = [
-  "janv.",
-  "févr.",
-  "mars",
-  "avr.",
-  "mai",
-  "juin",
-  "juil.",
-  "août",
-  "sept.",
-  "oct.",
-  "nov.",
-  "déc.",
-];
-const DOWS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
 
 const pad = (n: number): string => String(n).padStart(2, "0");
 
@@ -107,14 +92,7 @@ export function frDateTime(isoInstant: string): string {
   }
 }
 
-export function isWeekend(s: string): boolean {
-  const g = parseISO(s).getDay();
-  return g === 0 || g === 6;
-}
-
 /** The upcoming Saturday (today if today is Saturday). */
 export function nextSaturday(from: Date = today()): Date {
   return addDays(from, (6 - from.getDay() + 7) % 7);
 }
-
-export { MONTHS, DOWS };

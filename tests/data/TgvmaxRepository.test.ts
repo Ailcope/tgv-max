@@ -2,23 +2,6 @@ import { describe, expect, it } from "vitest";
 import { TgvmaxRepository } from "@/data/TgvmaxRepository";
 import type { SncfApiClient } from "@/data/SncfApiClient";
 
-interface Call {
-  where: string;
-  q: { select?: string; groupBy?: string };
-}
-
-/** Faux client : rend les lignes données et garde la requête reçue. */
-function fakeApi(rows: unknown[]): { api: SncfApiClient; calls: Call[] } {
-  const calls: Call[] = [];
-  const api = {
-    all: async (where: string, q: Call["q"]) => {
-      calls.push({ where, q });
-      return rows;
-    },
-  } as unknown as SncfApiClient;
-  return { api, calls };
-}
-
 const record = (over: Record<string, string>) => ({
   date: "2026-09-12T00:00:00+00:00",
   train_no: "6201",
@@ -32,44 +15,6 @@ const record = (over: Record<string, string>) => ({
   heure_arrivee: "09:00",
   od_happy_card: "OUI",
   ...over,
-});
-
-describe("TgvmaxRepository, gares précises", () => {
-  it("countsByStationAndDate groupe par code et nomme la gare précise", async () => {
-    const { api, calls } = fakeApi([
-      {
-        destination: "LILLE (intramuros)",
-        destination_iata: "FRLLE",
-        date: "2026-09-12",
-        trains: 3,
-      },
-      {
-        destination: "LILLE (intramuros)",
-        destination_iata: "FRADJ",
-        date: "2026-09-12",
-        trains: 1,
-      },
-      { destination: "BORDEAUX ST JEAN", destination_iata: "FRBOJ", date: "2026-09-12", trains: 2 },
-    ]);
-    const out = await new TgvmaxRepository(api).countsByStationAndDate("PARIS NORD", "from");
-    expect(calls[0].q.groupBy).toBe("destination, destination_iata, date");
-    expect(calls[0].q.select).toBe("destination, destination_iata, date, count(*) as trains");
-    expect(out.map((r) => r.station)).toEqual([
-      "LILLE EUROPE",
-      "LILLE FLANDRES",
-      "BORDEAUX ST JEAN",
-    ]);
-  });
-
-  it("countsByStationAndDate vers une gare : nomme les origines précises", async () => {
-    const { api, calls } = fakeApi([
-      { origine: "PARIS (intramuros)", origine_iata: "FRPMO", date: "2026-09-12", trains: 4 },
-    ]);
-    const out = await new TgvmaxRepository(api).countsByStationAndDate("LILLE EUROPE", "to");
-    expect(calls[0].where).toContain('destination_iata="FRLLE"');
-    expect(calls[0].q.groupBy).toBe("origine, origine_iata, date");
-    expect(out[0].station).toBe("PARIS MONTPARNASSE");
-  });
 });
 
 describe("TgvmaxRepository, trains avec ou sans place MAX", () => {

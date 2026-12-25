@@ -67,7 +67,6 @@ const data = (over: Partial<Record<keyof TgvmaxRepository, unknown>>): TgvmaxRep
     windowTrainsAny: async () => [],
     allTrainsAnyOn: async () => [],
     stationTrainsAny: async () => [],
-    countsByStationAndDate: async () => [],
     ...over,
   }) as unknown as TgvmaxRepository;
 
@@ -453,10 +452,20 @@ describe("Où partir", () => {
     expect(visible(view)).not.toContain("La carte n'a pas pu");
   });
 
-  it("sans gare, dit quoi faire même sur « 31 jours »", async () => {
-    const view = mount(data({}), down().repo, { station: "", vue: "mois" });
+  it("sans gare, dit quoi faire même sur la carte", async () => {
+    const view = mount(data({}), down().repo, { station: "", vue: "carte" });
     await flush();
     expect(visible(view)).toContain("Choisissez une gare");
+  });
+
+  it("un lien vers l'ancien tableau « 31 jours » ouvre la liste", async () => {
+    const view = mount(data({ stationTrainsAny: async () => [train(day(1))] }), open().repo, {
+      vue: "mois",
+    });
+    await flush();
+    expect(view.state().vue).toBe("liste");
+    expect(byLabel(view.element, "31 jours")).toBeUndefined();
+    expect(visible(view)).toContain("Lyon");
   });
 
   it("dit qu'un lien désigne une gare inconnue au lieu d'en montrer une autre", async () => {

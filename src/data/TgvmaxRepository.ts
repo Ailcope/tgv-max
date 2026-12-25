@@ -1,4 +1,3 @@
-import type { StationDateCount } from "@/domain/heatmap";
 import type { Train } from "@/domain/models";
 import { dateOnly } from "@/lib/dates";
 import type { RawTgvmaxRecord } from "./dto";
@@ -32,15 +31,6 @@ function toTrain(r: RawTgvmaxRecord): Train {
     destinationCode: r.destination_iata,
     hasMaxSeat: r.od_happy_card === "OUI",
   };
-}
-
-interface StationDateRow {
-  date: string;
-  trains: number;
-  destination?: string;
-  destination_iata?: string;
-  origine?: string;
-  origine_iata?: string;
 }
 
 /** Domain-level access to TGV MAX availability, built on top of {@link SncfApiClient}. */
@@ -94,44 +84,6 @@ export class TgvmaxRepository {
     this.cache.set(where, { since: now, trains });
     trains.catch(() => this.cache.delete(where));
     return trains;
-  }
-
-  /**
-   * Trains MAX par gare **et** par date, depuis (ou vers) une gare donnée.
-   *
-   * C'est la matière de la carte de chaleur. L'agrégation est faite par l'API :
-   * refaire trente fois {@link destinationsOn} donnerait le même tableau au prix
-   * de trente requêtes et de quelques milliers de lignes rapatriées pour rien.
-   */
-  async countsByStationAndDate(
-    station: string,
-    mode: "from" | "to" = "from",
-  ): Promise<StationDateCount[]> {
-    const other = mode === "from" ? "destination" : "origine";
-    const code = mode === "from" ? "destination_iata" : "origine_iata";
-    const where = and(
-      mode === "from" ? filters.from(station) : filters.to(station),
-      filters.maxSeat(),
-    );
-    const rows = await this.api.all<StationDateRow>(
-      where,
-      {
-        groupBy: `${other}, ${code}, date`,
-        select: `${other}, ${code}, date, count(*) as trains`,
-        orderBy: "date",
-      },
-      6000,
-    );
-    return rows
-      .map((r) => ({
-        station:
-          (mode === "from"
-            ? preciseName(r.destination ?? "", r.destination_iata)
-            : preciseName(r.origine ?? "", r.origine_iata)) ?? "",
-        date: dateOnly(r.date),
-        trains: r.trains,
-      }))
-      .filter((r) => r.station !== "");
   }
 
   /** Timestamp of the dataset's last export (data is not real-time). */

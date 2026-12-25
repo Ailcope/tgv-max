@@ -20,7 +20,7 @@ asset is **flexibility** (unlimited trips).
 | Screen                        | What it's for                                                                                                                                                    |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Trajet** (route)            | The 31 bookable days of a route, checked live day by day, then the trains of the chosen day. With no direct train, the search moves on to connections (up to 3). |
-| **Où partir** (where to go)   | Everything leaving a station, or leading to it, on a given day: as a list, on the rail map, or station by station over 31 days.                                  |
+| **Où partir** (where to go)   | Everything leaving a station, or leading to it, on a given day: as a list or on the rail map.                                                                    |
 | **Aller-retour** (round trip) | Same day, weekend, or between chosen dates, with seats both ways.                                                                                                |
 
 The page address carries the search, so it can be shared or bookmarked. Links from before
@@ -107,7 +107,7 @@ Unit tests targeting the pure logic and the data layer's contract:
 npm test
 ```
 
-- `domain/`: durations, heatmap levels, aggregation, round-trip algorithms (same-day & weekend).
+- `domain/`: durations, connections, live checks, round-trip algorithms (same-day & weekend).
 - `lib/`: dates, format, text normalisation.
 - `data/`: URL building + client pagination (with an injected fake `fetch`),
   ODSQL builders, station search.

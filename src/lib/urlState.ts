@@ -69,7 +69,7 @@ const LEGACY: Record<string, (p: Record<string, string>) => HashState> = {
   connections: (params) => ({ id: "trajet", params }),
   destinations: (params) => ({ id: "explorer", params: { ...params, vue: "liste" } }),
   map: (params) => ({ id: "explorer", params: { ...params, vue: "carte" } }),
-  heatmap: (params) => ({ id: "explorer", params: { ...params, vue: "mois" } }),
+  heatmap: (params) => ({ id: "explorer", params: { ...params, vue: "liste" } }),
   roundtrip: (params) => ({ id: "aller-retour", params }),
 };
 

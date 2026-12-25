@@ -81,6 +81,7 @@ describe("resolveLegacy", () => {
       id: "explorer",
       params: { station: "NANCY", vue: "carte" },
     });
+    expect(resolveLegacy({ id: "heatmap", params: {} }).params.vue).toBe("liste");
   });
 
   it("laisse passer les écrans actuels, et ne confond pas un nom hérité d'Object", () => {
