@@ -59,4 +59,9 @@ Le jeu ouvert (exporté vers 06:25) marque « complets » des trains qui ont des
 
 Une journée non vérifiée est signalée comme telle, jamais annoncée « complète ». Trois échecs de suite mettent les appels en attente dix secondes ; si l'essai suivant échoue aussi, ils s'arrêtent une minute (« Revérifier » lève cette coupure). Après un 429 ou un 503, un seul appel part à la fois et les suivants s'espacent. Un écran quitté cesse d'interroger le relais et reprend au retour. Le relais ne traite qu'une requête à la fois et garde ses réponses 20 minutes ; la page aussi, avec l'heure de la mesure. Le service worker ne garde jamais `/freeplaces/`.
 
-La limite de débit nginx (`location /freeplaces/`, conf hors dépôt : `/opt/tgvmax/nginx.conf`) doit laisser passer une rafale d'au moins 60 appels par visiteur, sinon le calendrier se remplit au compte-gouttes. Réglage visé : rafale de 60 avec `nodelay`, 30 appels par minute, comptés sur l'IP du visiteur et non sur celle de Cloudflare. `index.html` et `sw.js` doivent partir avec `Cache-Control: no-cache`.
+Conf nginx (hors dépôt : `/opt/tgvmax/nginx.conf`, en place depuis le 21/12/2026) :
+
+1. `location /freeplaces/` : par visiteur (IP donnée par Cloudflare), 30 appels par minute et une rafale de 60 ; au total, 120 par minute et une rafale de 80. Plus bas, le calendrier se remplit au compte-gouttes.
+2. `sw.js` et `index.html` partent avec `Cache-Control: no-cache`. Avec les 7 jours des autres fichiers, une mise à jour mettrait des jours à arriver.
+
+Après un changement : `docker exec tgvmax nginx -t && docker exec tgvmax nginx -s reload`. Le fichier est monté seul : l'éditer en place, un `mv` par-dessus ne serait pas vu du conteneur.
