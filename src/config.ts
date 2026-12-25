@@ -20,11 +20,20 @@ export const KOFI_URL = "https://ko-fi.com/snownamida";
 export const KOFI_EMBED_URL = "https://ko-fi.com/snownamida/?hidefeed=true&widget=true&embed=true";
 
 /**
- * Nombre de jours « en direct », aujourd'hui compris : aujourd'hui, demain et
- * après-demain. Le jeu ouvert n'est exporté qu'une fois par jour et retarde sur
- * la réalité ; sur ces jours-là, on confirme les trains auprès du MAX Planner.
+ * Nombre de jours « en direct », aujourd'hui compris : toute la fenêtre de
+ * réservation MAX, de J à J+30. Le jeu ouvert marque « complets » des trains qui
+ * ont des places, et pas seulement à la veille du départ : le 25/12/2026, il
+ * donnait 0 place de Paris à Metz pour le 06/01, là où le MAX Planner en ouvrait
+ * sur 6 trains. On confirme donc chaque date cherchée auprès du MAX Planner.
  */
-export const LIVE_DAYS = 3;
+export const LIVE_DAYS = 31;
+
+/**
+ * Jours que le calendrier vérifie en direct. Lui charge toutes ses dates d'un
+ * coup, là où une recherche n'en vise qu'une : on se limite à aujourd'hui, demain
+ * et après-demain pour ne pas saturer le relais.
+ */
+export const CALENDAR_LIVE_DAYS = 3;
 
 /**
  * Relais vers le service « places libres » du MAX Planner officiel, seul endroit

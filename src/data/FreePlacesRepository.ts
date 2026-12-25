@@ -59,6 +59,9 @@ export class FreePlacesRepository {
   private broken = false;
   /** Instant avant lequel on ne sollicite plus le relais (partagé par toutes les requêtes). */
   private pausedUntil = 0;
+  /** Un appel limité est en train de réessayer ; les autres attendent dans `waiting`. */
+  private retrying = false;
+  private readonly waiting: Array<() => void> = [];
 
   constructor(
     private readonly base: string = FREEPLACES_RELAY,
@@ -104,28 +107,63 @@ export class FreePlacesRepository {
     destinationCode: string,
     date: string,
   ): Promise<DaySeats | null | typeof RATE_LIMITED> {
+    const url = this.buildUrl(originCode, destinationCode, date);
     try {
-      for (let attempt = 0; ; attempt += 1) {
-        const pause = this.pausedUntil - Date.now();
-        if (pause > 0) await this.sleepFn(pause);
-        const res = await this.fetchFn(this.buildUrl(originCode, destinationCode, date));
-        if (RATE_LIMIT_STATUSES.has(res.status)) {
-          if (attempt >= MAX_RETRIES) return RATE_LIMITED;
-          const wait =
-            parseRetryAfter(res.headers?.get?.("Retry-After")) ??
-            Math.min(DEFAULT_WAIT_MS * 2 ** attempt, MAX_WAIT_MS);
-          this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait);
-          continue;
-        }
-        if (!res.ok) throw new Error(`relais places libres ${res.status}`);
-        const body = (await res.json()) as FreePlacesResponse;
-        this.failures = 0;
-        return summarizeDay(date, body.proposals ?? [], body.ratio ?? 0);
+      if (this.pausedUntil <= Date.now()) {
+        const first = await this.attempt(url, date, 0);
+        if (first !== RATE_LIMITED) return first;
       }
+      return await this.oneByOne(async () => {
+        for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+          const pause = this.pausedUntil - Date.now();
+          if (pause > 0) await this.sleepFn(pause);
+          const res = await this.attempt(url, date, attempt);
+          if (res !== RATE_LIMITED) return res;
+        }
+        return RATE_LIMITED;
+      });
     } catch {
       this.failures += 1;
       if (this.failures >= MAX_CONSECUTIVE_FAILURES) this.broken = true;
       return null;
+    }
+  }
+
+  /** Un appel au relais. Un 429 ou un 503 fixe la pause commune ; une panne lève. */
+  private async attempt(
+    url: string,
+    date: string,
+    attempt: number,
+  ): Promise<DaySeats | typeof RATE_LIMITED> {
+    const res = await this.fetchFn(url);
+    if (RATE_LIMIT_STATUSES.has(res.status)) {
+      const wait =
+        parseRetryAfter(res.headers?.get?.("Retry-After")) ??
+        Math.min(DEFAULT_WAIT_MS * 2 ** attempt, MAX_WAIT_MS);
+      this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait);
+      return RATE_LIMITED;
+    }
+    if (!res.ok) throw new Error(`relais places libres ${res.status}`);
+    const body = (await res.json()) as FreePlacesResponse;
+    this.failures = 0;
+    return summarizeDay(date, body.proposals ?? [], body.ratio ?? 0);
+  }
+
+  /**
+   * File des appels limités : un seul réessaie à la fois. Repartis tous ensemble
+   * après la pause, ils se disputaient le même jeton et épuisaient leurs
+   * réessais, si bien que des trains avec des places passaient pour complets.
+   * La demande la plus récente passe devant : c'est celle de la vue affichée.
+   */
+  private async oneByOne<T>(job: () => Promise<T>): Promise<T> {
+    if (this.retrying) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    this.retrying = true;
+    try {
+      return await job();
+    } finally {
+      const next = this.waiting.pop();
+      if (next) next();
+      else this.retrying = false;
     }
   }
 

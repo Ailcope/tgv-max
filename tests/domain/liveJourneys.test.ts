@@ -184,6 +184,35 @@ describe("planLiveJourneys, trains sans code", () => {
   });
 });
 
+describe("planLiveJourneys, le direct d'abord", () => {
+  // Trois détours arrivent avant le direct : sans priorité, il passerait en dernier.
+  const day = [
+    train("1", ["A", "X"], "06:00", "07:00"),
+    train("2", ["X", "Z"], "07:30", "08:30"),
+    train("3", ["A", "Y"], "06:10", "07:10"),
+    train("4", ["Y", "Z"], "07:40", "08:40"),
+    train("5", ["A", "Z"], "19:00", "20:00"),
+  ];
+
+  it("vérifie le couple direct seul, avant tout détour", async () => {
+    const { verify, calls } = fakeVerifier({ "A>Z": { "5": 8 } });
+    const progress: number[] = [];
+    const res = await planLiveJourneys(day, "A", "Z", {}, verify, undefined, (n) => {
+      if (!progress.length) expect(calls).toEqual(["A>Z"]);
+      progress.push(n);
+    });
+    expect(calls[0]).toBe("A>Z");
+    expect(res.journeys.map((j) => j.legs[0].trainNo)).toEqual(["5"]);
+  });
+
+  it("un direct invérifiable ne fait pas abandonner les détours", async () => {
+    const { verify } = fakeVerifier({ "A>Z": null, "A>X": { "1": 3 }, "X>Z": { "2": 3 } });
+    const res = await planLiveJourneys(day, "A", "Z", {}, verify);
+    expect(res.failed).toBe(false);
+    expect(res.journeys.map((j) => j.legs.map((l) => l.trainNo))).toEqual([["1", "2"]]);
+  });
+});
+
 describe("planLiveJourneys, objectif", () => {
   it("s'arrête dès que l'objectif est atteint, sans épuiser le budget", async () => {
     const day = [

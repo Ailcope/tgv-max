@@ -167,8 +167,8 @@ export class ConnectionsView implements View {
       };
       const relay = this.freePlaces;
       if (relay?.enabled && isLiveDate(date)) {
-        // Aujourd'hui et les deux jours suivants : le jeu ouvert retarde, on
-        // part de tous les trains et on confirme auprès du MAX Planner.
+        // Le jeu ouvert dit « complets » des trains qui ont des places : on part
+        // de tous les trains du jour et on confirme auprès du MAX Planner.
         const trains = await this.repo.allTrainsAnyOn(date);
         if (!isCurrent()) return;
         const verify: Verifier = async (o, d) => (await relay.day(o, d, date))?.byTrain ?? null;

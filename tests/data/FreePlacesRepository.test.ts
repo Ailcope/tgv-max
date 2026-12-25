@@ -174,6 +174,54 @@ describe("FreePlacesRepository", () => {
       expect(await repo.day("FRPLY", "FRLPD", "2026-09-07")).toMatchObject({ seats: 9 });
     });
 
+    it("sert toute une rafale quand le relais n'accepte qu'un appel à la fois", async () => {
+      // Horloge simulée : le relais rend un jeton toutes les 6 s (10 appels/min).
+      vi.useFakeTimers({ now: 0 });
+      try {
+        let nextToken = 0;
+        const fetchFn = vi.fn(async () => {
+          if (Date.now() < nextToken) return jsonResponse({}, false, 429);
+          nextToken = Date.now() + 6000;
+          return jsonResponse(GOOD);
+        });
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        const pairs = ["FRAAA", "FRBBB", "FRCCC", "FRDDD", "FREEE", "FRFFF", "FRGGG", "FRHHH"];
+        const all = Promise.all(pairs.map((d) => repo.day("FRPLY", d, "2026-09-07")));
+        await vi.advanceTimersByTimeAsync(120_000);
+        const days = await all;
+        expect(days.filter((d) => d === null)).toHaveLength(0);
+        expect(repo.enabled).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("sert d'abord la demande la plus récente : c'est la vue que l'on regarde", async () => {
+      vi.useFakeTimers({ now: 0 });
+      try {
+        let nextToken = 0;
+        const fetchFn = vi.fn(async () => {
+          if (Date.now() < nextToken) return jsonResponse({}, false, 429);
+          nextToken = Date.now() + 6000;
+          return jsonResponse(GOOD);
+        });
+        const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch);
+        const done: string[] = [];
+        const ask = (d: string): void => {
+          void repo.day("FRPLY", d, "2026-09-07").then(() => done.push(d));
+        };
+        for (const d of ["FRAAA", "FRBBB", "FRCCC", "FRDDD"]) ask(d);
+        await vi.advanceTimersByTimeAsync(100);
+        ask("FRNEW");
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(done).toHaveLength(5);
+        // FRAAA a eu le jeton, FRBBB tient déjà la file ; FRNEW passe devant le reste.
+        expect(done.indexOf("FRNEW")).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("un vrai 502 compte toujours comme une panne", async () => {
       const fetchFn = vi.fn(async () => jsonResponse({}, false, 502));
       const repo = new FreePlacesRepository(BASE, fetchFn as unknown as typeof fetch, noSleep());
