@@ -9,7 +9,7 @@ import type { DailyCounts, DaySeats, SeatsByDate, Train } from "@/domain/models"
 import { fastestTrain, sortTrains, type TrainSort } from "@/domain/sorting";
 import { isAlarming, tensionMessage, tensionOf } from "@/domain/tension";
 import { addDays, frDate, frDateLong, iso, MONTHS, parseISO, today } from "@/lib/dates";
-import { LIVE_DAYS } from "@/config";
+import { CALENDAR_LIVE_DAYS } from "@/config";
 import { Latest } from "@/lib/latest";
 import { isPinned, pinnedTrips, togglePinnedTrip, tripKey } from "@/lib/pinned";
 import { prettyStation } from "@/lib/text";
@@ -213,7 +213,7 @@ export class CalendarView implements View {
   private async loadLive(from: string, to: string): Promise<Record<string, Train[]> | null> {
     const relay = this.freePlaces;
     if (!relay?.enabled) return null;
-    const dates = Array.from({ length: LIVE_DAYS }, (_, i) => iso(addDays(today(), i)));
+    const dates = Array.from({ length: CALENDAR_LIVE_DAYS }, (_, i) => iso(addDays(today(), i)));
     const out: Record<string, Train[]> = {};
     await Promise.all(
       dates.map(async (date) => {

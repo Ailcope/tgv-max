@@ -45,6 +45,9 @@ const pairKey = (o: string, d: string): string => `${o}>${d}`;
  * Un train vérifié « sans place » disparaît, ce qui fait apparaître d'autres
  * itinéraires au tour suivant, jusqu'à en avoir assez de confirmés.
  *
+ * Les trains directs passent en premier, seuls : c'est la réponse la plus utile,
+ * et elle ne coûte qu'un appel ou deux, même quand le relais limite le débit.
+ *
  * Un train sans codes de gare ne peut pas être vérifié : on le croit sur le jeu
  * ouvert. Un couple dont la vérification échoue est jugé de même.
  */
@@ -88,6 +91,32 @@ export async function planLiveJourneys(
     };
   };
 
+  /** Vérifie des couples ensemble ; rend le nombre de réponses obtenues. */
+  const check = async (batch: Array<[string, string]>): Promise<number> => {
+    let ok = 0;
+    await Promise.all(
+      batch.map(async ([o, d]) => {
+        const res = await verify(o, d).catch(() => null);
+        results.set(pairKey(o, d), res);
+        attempted += 1;
+        if (res) {
+          succeeded += 1;
+          ok += 1;
+        }
+        onProgress?.(attempted);
+      }),
+    );
+    return ok;
+  };
+
+  const direct = new Map<string, [string, string]>();
+  const open = trains.map((t) => ({ ...t, hasMaxSeat: true }));
+  for (const j of planJourneys(open, from, to, { ...searchOpts, maxLegs: 1 })) {
+    const { originCode: o, destinationCode: d } = j.legs[0];
+    if (o && d) direct.set(pairKey(o, d), [o, d]);
+  }
+  await check([...direct.values()].slice(0, Math.min(perRound, budget)));
+
   for (;;) {
     // Candidats : tout train que rien n'a écarté, présenté comme ouvert.
     const status = new Map<Train, Status>();
@@ -126,20 +155,7 @@ export async function planLiveJourneys(
 
     // Les appels d'un tour partent ensemble : le relais les met lui-même en file.
     const batch = pending.slice(0, Math.min(perRound, room));
-    let okInRound = 0;
-    await Promise.all(
-      batch.map(async ([o, d]) => {
-        const res = await verify(o, d).catch(() => null);
-        results.set(pairKey(o, d), res);
-        attempted += 1;
-        if (res) {
-          succeeded += 1;
-          okInRound += 1;
-        }
-        onProgress?.(attempted);
-      }),
-    );
-    if (okInRound === 0 && succeeded === 0) abandoned = true;
+    if ((await check(batch)) === 0 && succeeded === 0) abandoned = true;
   }
 }
 

@@ -49,6 +49,11 @@ cp -a dist.avant-AAAAMMJJ/. src/dist/
 
 Le bulletin quotidien (`ops/watch.py`, cron 07:15) et sa configuration sont décrits dans `ops/README.md`. La seule variable lue par le site est `VITE_FREEPLACES_RELAY`, au build, depuis `.env.production`.
 
-## 6. Le direct (aujourd'hui, demain, après-demain)
+## 6. Le direct
 
-Les vues Correspondances et Calendrier confirment les trains de ces trois jours auprès du relais, parce que le jeu ouvert (exporté vers 06:25) retarde sur la réalité. Au-delà, ou si le relais tombe (trois échecs de suite coupent les appels pour la session), elles retombent sur l'open data. Le relais ne traite qu'une requête à la fois : une recherche de correspondances en direct fait au plus 40 appels. Le service worker passe `/freeplaces/` réseau d'abord, pour ne jamais servir une réponse périmée.
+Le jeu ouvert (exporté vers 06:25) marque « complets » des trains qui ont des places. Deux vues confirment donc les trains auprès du relais :
+
+1. Correspondances : la date cherchée, sur toute la fenêtre de réservation (`LIVE_DAYS`, J à J+30).
+2. Calendrier : aujourd'hui, demain et après-demain seulement (`CALENDAR_LIVE_DAYS`), parce qu'il charge toutes ses dates d'un coup.
+
+Au-delà, ou si le relais tombe (trois échecs de suite coupent les appels pour la session), elles retombent sur l'open data. Le relais ne traite qu'une requête à la fois : une recherche de correspondances en direct fait au plus 40 appels. Le service worker passe `/freeplaces/` réseau d'abord, pour ne jamais servir une réponse périmée.

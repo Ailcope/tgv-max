@@ -42,15 +42,16 @@ describe("dates", () => {
 describe("isLiveDate", () => {
   const now = new Date(2026, 11, 12); // sam. 12 déc. 2026
 
-  it("couvre aujourd'hui, demain et après-demain", () => {
+  it("couvre toute la fenêtre de réservation, d'aujourd'hui à J+30", () => {
     expect(isLiveDate("2026-12-12", now)).toBe(true);
-    expect(isLiveDate("2026-12-13", now)).toBe(true);
     expect(isLiveDate("2026-12-14", now)).toBe(true);
+    expect(isLiveDate("2026-12-15", now)).toBe(true);
+    expect(isLiveDate("2027-01-11", now)).toBe(true);
   });
 
-  it("laisse le reste à l'open data", () => {
-    expect(isLiveDate("2026-12-15", now)).toBe(false);
+  it("laisse à l'open data le passé et ce qui dépasse la fenêtre", () => {
     expect(isLiveDate("2026-12-11", now)).toBe(false);
+    expect(isLiveDate("2027-01-12", now)).toBe(false);
   });
 
   it("passe le changement de mois et le nombre de jours est réglable", () => {
