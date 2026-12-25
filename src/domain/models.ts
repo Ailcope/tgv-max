@@ -4,6 +4,8 @@
 export interface Station {
   /** Raw SNCF name, e.g. `"PARIS (intramuros)"`, used to query the API. */
   name: string;
+  /** Nom officiel à afficher, ex. `"Paris (toutes gares)"`. */
+  label?: string;
   lat: number;
   lon: number;
   /** ISO country code prefix, e.g. `"FR"`, `"DE"`. */
