@@ -6,8 +6,11 @@ prevu pour un unique passage quotidien. Il envoie a chaque passage l'etat
 complet de la fenetre glissante (~30 jours) pour chaque trajet suivi, et marque
 dedans ce qui a bouge depuis la veille : une place qui s'ouvre (« + »), une
 place qui disparait, et un train qui passe sous un seuil de places restantes
-(« ⚠ »). Ce dernier demande un relais vers le service des places libres ; sans
-lui, le reste fonctionne tel quel.
+(« ⚠ »).
+
+Le dataset marque « NON » beaucoup de trains qui ont des places : avec un relais
+vers le service des places libres, c'est lui qui dit quels trains sont ouverts.
+Sans lui, le bulletin se limite a l'open data, sans seuil de places.
 """
 
 from __future__ import annotations
@@ -49,23 +52,26 @@ def quote(value: str) -> str:
     return '"' + value.replace('"', '\\"') + '"'
 
 
-def fetch_trains(origin: str, destination: str) -> list[dict]:
-    """Toutes les places MAX ouvertes sur un O/D, sur la fenetre glissante."""
-    where = " AND ".join(
-        [
-            f"origine={quote(origin)}",
-            f"destination={quote(destination)}",
-            'od_happy_card="OUI"',
-        ]
-    )
+def fetch_trains(origin: str, destination: str, only_open: bool = True) -> list[dict]:
+    """Les trains d'un O/D sur la fenetre glissante, ouverts au MAX ou tous.
+
+    Avec un relais, on les veut tous : le dataset marque « NON » beaucoup de
+    trains qui ont des places.
+    """
+    clauses = [f"origine={quote(origin)}", f"destination={quote(destination)}"]
+    if only_open:
+        clauses.append('od_happy_card="OUI"')
+    where = " AND ".join(clauses)
     out: list[dict] = []
     limit = 100
-    for offset in range(0, 1000, limit):
+    # 10000 est le plafond de l'API ; tous les trains d'un mois depassent 1000.
+    for offset in range(0, 10000, limit):
         params = urllib.parse.urlencode(
             {
                 "where": where,
-                "select": "date,train_no,heure_depart,heure_arrivee",
-                "order_by": "date",
+                "select": "date,train_no,heure_depart,heure_arrivee,"
+                "origine_iata,destination_iata,od_happy_card",
+                "order_by": "date,train_no,origine_iata,destination_iata",
                 "limit": limit,
                 "offset": offset,
             }
@@ -75,32 +81,6 @@ def fetch_trains(origin: str, destination: str) -> list[dict]:
         if len(results) < limit:
             break
     return out
-
-
-def code_pair(origin: str, destination: str) -> tuple[str, str] | None:
-    """Le couple de codes gares qui porte l'essentiel du trafic sur un O/D.
-
-    Un libelle de ville couvre plusieurs gares (Paris est FRPLY, FRPMO,
-    FRPAZ...) alors que le service des places libres s'interroge gare par gare.
-    Une requete agregee donne le couple qui decrit la liaison.
-    """
-    where = " AND ".join([f"origine={quote(origin)}", f"destination={quote(destination)}"])
-    params = urllib.parse.urlencode(
-        {
-            "where": where,
-            "group_by": "origine_iata, destination_iata",
-            "select": "origine_iata, destination_iata, count(*) as n",
-            "order_by": "n DESC",
-            "limit": 1,
-        }
-    )
-    rows = get_json(f"{BASE}/records?{params}").get("results", [])
-    if not rows:
-        return None
-    best = rows[0]
-    if not best.get("origine_iata") or not best.get("destination_iata"):
-        return None
-    return best["origine_iata"], best["destination_iata"]
 
 
 def free_places(relay: str, origin: str, destination: str, date: str) -> dict[str, int]:
@@ -235,14 +215,21 @@ def notify_ntfy_one(target: dict, title: str, body: str, priority: str, tags: st
         pass
 
 
-def notify_ntfy(cfg: dict, title: str, body: str, priority: str, tags: str) -> None:
-    """Diffuse a toutes les cibles : l'echec de l'une ne prive pas des autres."""
+def notify_ntfy(cfg: dict, title: str, body: str, priority: str, tags: str) -> dict[str, bool]:
+    """Diffuse a toutes les cibles : l'echec de l'une ne prive pas des autres.
+
+    Rend, par canal, si l'envoi a abouti.
+    """
+    sent: dict[str, bool] = {}
     for target in ntfy_targets(cfg):
         name = target.get("name") or target["url"]
         try:
             notify_ntfy_one(target, title, clip(body, int(target.get("max_bytes") or NTFY_MAX)), priority, tags)
+            sent[f"ntfy [{name}]"] = True
         except Exception as exc:
             print(f"ntfy KO [{name}]: {exc}", file=sys.stderr)
+            sent[f"ntfy [{name}]"] = False
+    return sent
 
 
 def notify_mail(cfg: dict, subject: str, body: str, html: str = "") -> None:
@@ -289,69 +276,82 @@ def ping_healthcheck(cfg: dict, suffix: str = "") -> None:
         print(f"healthcheck KO: {exc}", file=sys.stderr)
 
 
-def tightening(
-    cfg: dict,
-    matched: list[tuple[str, dict, dict]],
-    previous_seats: dict[str, int],
-) -> tuple[dict[str, int], dict[str, int]]:
-    """Places restantes sur les trains suivis, et celles qui viennent de baisser.
+def live_check(
+    cfg: dict, candidates: list[tuple[str, dict, dict]]
+) -> tuple[list[tuple[str, dict, dict]], dict[str, int], set[str], dict[str, set[str]]]:
+    """Ne garde que les trains ouverts, d'apres le relais.
 
-    Rend deux dictionnaires : l'etat courant, a reecrire tel quel, et les seuls
-    trains qui viennent de passer sous le seuil. La distinction compte : sans
-    elle, le bulletin marquerait « en tension » les memes trains chaque matin,
-    et la marque perdrait tout son sens.
+    Rend les trains ouverts, leurs places, les cles non verifiees (leur memoire
+    est conservee) et, par trajet, les dates non verifiees. Pour ces dernieres,
+    on se rabat sur l'open data.
 
-    Sans relais configure, la fonction ne fait rien : le bulletin sort quand
-    meme, sans les nombres de places.
+    Sans relais configure, les candidats viennent deja du seul open data : ils
+    ressortent tels quels.
     """
     settings = cfg.get("freeplaces") or {}
     relay = settings.get("relay_url")
-    if not relay or not matched:
-        return dict(previous_seats), {}
-    threshold = int(settings.get("threshold", 5))
-    # Interroger le relais sur trente jours fait une requete par jour et par
-    # sens. Au-dela de l'horizon utile, le nombre de places ne dit plus rien
-    # d'actionnable : on s'arrete la plutot que d'allonger le passage.
-    horizon = int(settings.get("horizon_days", 14))
+    if not relay:
+        return candidates, {}, set(), {}
+    # Le relais accepte jusqu'a J+31. Au-dela de l'horizon, open data seul.
+    horizon = int(settings.get("horizon_days", 31))
+    today = dt.date.today().isoformat()
     limit_day = (dt.date.today() + dt.timedelta(days=horizon)).isoformat()
 
-    pairs: dict[tuple[str, str], tuple[str, str] | None] = {}
-    days: dict[tuple[str, str, str], dict[str, int]] = {}
+    days: dict[tuple[str, str, str], dict[str, int] | None] = {}
+    opened: dict[str, tuple[str, dict, dict]] = {}
     seats: dict[str, int] = {}
-    tight: dict[str, int] = {}
-    for entry_key, rule, train in matched:
-        if train["date"][:10] > limit_day:
+    unknown: set[str] = set()
+    unverified: dict[str, set[str]] = {}
+    for entry_key, rule, train in candidates:
+        date = train["date"][:10]
+        if date < today:
             continue
-        od = (rule["from"], rule["to"])
-        # Un echec est memorise comme un resultat vide : sur une panne du
-        # relais, on ne le rappelle pas une fois par train suivi. Le relais est
-        # un confort, son absence ne prive pas du bulletin, qui ne depend que
-        # du dataset.
-        if od not in pairs:
+        # Une ville a plusieurs gares : on interroge le couple de ce train-ci.
+        call = (train.get("origine_iata"), train.get("destination_iata"), date)
+        if all(call) and date <= limit_day and call not in days:
             try:
-                pairs[od] = code_pair(*od)
+                days[call] = free_places(relay, *call)
             except Exception as exc:
-                print(f"codes gares KO [{rule['name']}]: {exc}", file=sys.stderr)
-                pairs[od] = None
-        pair = pairs[od]
-        if not pair:
+                print(f"places libres KO [{rule['name']} {date}]: {exc}", file=sys.stderr)
+                days[call] = None
+        found = days.get(call)
+        if found is None:
+            unknown.add(entry_key)
+            unverified.setdefault(rule["name"], set()).add(date)
+            if train.get("od_happy_card") == "OUI":
+                opened.setdefault(entry_key, (entry_key, rule, train))
             continue
-        day = (pair[0], pair[1], train["date"][:10])
-        if day not in days:
-            try:
-                days[day] = free_places(relay, *day)
-            except Exception as exc:
-                print(f"places libres KO [{rule['name']} {day[2]}]: {exc}", file=sys.stderr)
-                days[day] = {}
-        count = days[day].get(train["train_no"])
-        if count is None:
-            continue
-        seats[entry_key] = count
-        # On ne signale que la traversee du seuil, vers le bas. Un train deja
-        # marque hier reste sous le seuil aujourd'hui sans etre une nouvelle.
-        if 0 < count <= threshold and previous_seats.get(entry_key, threshold + 1) > threshold:
-            tight[entry_key] = count
-    return seats, tight
+        # Absent de la reponse : complet. Un meme train peut desservir deux
+        # gares de la ville, on garde la mieux fournie.
+        count = found.get(train["train_no"], 0)
+        if count > seats.get(entry_key, 0):
+            seats[entry_key] = count
+            opened[entry_key] = (entry_key, rule, train)
+    return list(opened.values()), seats, unknown, unverified
+
+
+def newly_tight(cfg: dict, seats: dict[str, int], previous_seats: dict[str, int]) -> dict[str, int]:
+    """Les trains qui viennent de passer sous le seuil.
+
+    On ne signale que la traversee, vers le bas : sinon le bulletin marquerait
+    « en tension » les memes trains chaque matin, et la marque perdrait son sens.
+    """
+    threshold = int((cfg.get("freeplaces") or {}).get("threshold", 5))
+    return {
+        k: count
+        for k, count in seats.items()
+        if count <= threshold and previous_seats.get(k, threshold + 1) > threshold
+    }
+
+
+def unverified_lines(cfg: dict, unverified: dict[str, set[str]]) -> list[str]:
+    """Une ligne par trajet dont des dates ne viennent que de l'open data."""
+    return [
+        f"{rule['from']} → {rule['to']} : "
+        + ", ".join(dt.date.fromisoformat(d).strftime("%d/%m") for d in sorted(unverified[rule["name"]]))
+        for rule in cfg["watch"]
+        if rule["name"] in unverified
+    ]
 
 
 def observations(matched: list[tuple[str, dict, dict]], seats: dict[str, int]) -> dict[str, dict]:
@@ -440,9 +440,14 @@ def render(
     seats: dict[str, int],
     tight: dict[str, int],
     history: dict[str, list[dict]],
+    unverified: dict[str, set[str]],
 ) -> str:
     """Le bulletin : l'etat complet, un bloc par trajet, du plus proche au plus loin."""
     lines: list[str] = []
+    if unverified:
+        lines.append("NON VÉRIFIÉ EN DIRECT (open data seul) :")
+        lines += [f"  {v}" for v in unverified_lines(cfg, unverified)]
+        lines.append("")
     for rule in cfg["watch"]:
         entries = sorted(
             (e for e in matched if e[1]["name"] == rule["name"]),
@@ -509,6 +514,7 @@ def render_compact(
     previous: dict[str, str],
     gone: dict[str, str],
     tight: dict[str, int],
+    unverified: dict[str, set[str]],
 ) -> str:
     """Le bulletin tenant dans une notification : un jour par ligne, par semaine.
 
@@ -519,6 +525,11 @@ def render_compact(
     has_mail = bool((cfg.get("mail") or {}).get("relay_url"))
     today = dt.date.today()
     lines: list[str] = []
+    # En tete : la coupe de ntfy ne doit pas emporter l'avertissement.
+    if unverified:
+        lines.append("Non vérifié en direct (open data seul) :")
+        lines += [f"  {v}" for v in unverified_lines(cfg, unverified)]
+        lines.append("")
     for rule in cfg["watch"]:
         entries = [e for e in matched if e[1]["name"] == rule["name"]]
         lines.append(f"▌{rule['from']} → {rule['to']} · {len(entries)} place(s)")
@@ -593,6 +604,7 @@ def render_mail_html(
     seats: dict[str, int],
     tight: dict[str, int],
     history: dict[str, list[dict]],
+    unverified: dict[str, set[str]],
 ) -> str:
     """Le bulletin en HTML, pense pour un client mail : tableaux, styles inline."""
     total = len(matched)
@@ -635,6 +647,14 @@ def render_mail_html(
     if tight:
         add(chip(f"{len(tight)} en tension", TIGHT_INK, TIGHT_BG))
     add("</td></tr>")
+
+    if unverified:
+        add(
+            f"<tr><td style=\"background:{TIGHT_BG};padding:12px 26px;font-size:13px;"
+            f"line-height:1.7;color:{TIGHT_INK}\"><b>Non vérifié en direct (open data seul)</b><br>"
+            + "<br>".join(esc(v) for v in unverified_lines(cfg, unverified))
+            + "</td></tr>"
+        )
 
     for rule in cfg["watch"]:
         entries = sorted(
@@ -774,23 +794,18 @@ def main() -> int:
         previous_seats = saved.get("seats", {})
         history = saved.get("history", {})
 
-    current: dict[str, str] = {}
-    matched: list[tuple[str, dict, dict]] = []
+    relay = (cfg.get("freeplaces") or {}).get("relay_url")
+    candidates: list[tuple[str, dict, dict]] = []
     errors: list[str] = []
     for rule in cfg["watch"]:
         try:
-            trains = fetch_trains(rule["from"], rule["to"])
+            trains = fetch_trains(rule["from"], rule["to"], only_open=not relay)
         except Exception as exc:  # une panne du dataset ne doit pas vider l'etat
             errors.append(f"{rule['name']}: {exc}")
-            for k, v in previous.items():
-                if k.startswith(rule["name"] + "|"):
-                    current[k] = v
             continue
         for train in trains:
             if matches(train, rule):
-                entry_key = key(rule, train)
-                current[entry_key] = label(rule, train)
-                matched.append((entry_key, rule, train))
+                candidates.append((key(rule, train), rule, train))
 
     if errors:
         # Un bulletin partiel serait pris pour l'etat reel du trajet manquant.
@@ -799,44 +814,67 @@ def main() -> int:
         return 1
 
     today = dt.date.today().isoformat()
+    matched, seats, unknown, unverified = live_check(cfg, candidates)
+    current = {k: label(rule, train) for k, rule, train in matched}
+    # Sans reponse du relais, ce qu'on savait d'un train reste vrai : sinon il
+    # serait annonce disparu aujourd'hui et nouveau demain.
+    kept = {k: previous[k] for k in unknown if k in previous and k not in current}
+    saved_seats = {k: previous_seats[k] for k in unknown if k in previous_seats}
+    saved_seats.update(seats)
+    if not relay:
+        saved_seats = previous_seats
     # Une date passee disparait de la fenetre glissante : ce n'est pas une perte.
     gone = {
-        k: v for k, v in previous.items() if k not in current and k.split("|")[1] >= today
+        k: v
+        for k, v in previous.items()
+        if k not in current and k not in kept and k.split("|")[1] >= today
     }
     new = {k: v for k, v in current.items() if k not in previous}
-    seats, tight = tightening(cfg, matched, previous_seats)
+    tight = newly_tight(cfg, seats, previous_seats)
     history = update_history(history, observations(matched, seats), today, cfg["watch"])
 
-    body = render(cfg, matched, previous, gone, seats, tight, history)
+    body = render(cfg, matched, previous, gone, seats, tight, history, unverified)
     title = headline(len(current), len(new), len(gone), len(tight))
-    notify_ntfy(
+    sent = notify_ntfy(
         cfg,
         title,
-        render_compact(cfg, matched, previous, gone, tight),
+        render_compact(cfg, matched, previous, gone, tight, unverified),
         # Le bulletin part tous les jours : le reserver a « high » les jours ou
         # quelque chose s'ouvre ou se vide, sinon la priorite ne veut plus rien
         # dire au bout d'une semaine.
         priority="high" if new or tight else "default",
         tags="steam_locomotive" if new else ("hourglass" if tight else "calendar"),
     )
-    try:
-        notify_mail(
-            cfg,
-            title,
-            body,
-            render_mail_html(cfg, matched, previous, gone, seats, tight, history),
-        )
-    except Exception as exc:
-        print(f"mail KO: {exc}", file=sys.stderr)
+    if (cfg.get("mail") or {}).get("relay_url"):
+        try:
+            notify_mail(
+                cfg,
+                title,
+                body,
+                render_mail_html(cfg, matched, previous, gone, seats, tight, history, unverified),
+            )
+            sent["mail"] = True
+        except Exception as exc:
+            print(f"mail KO: {exc}", file=sys.stderr)
+            sent["mail"] = False
     print(title)
     print(body)
+
+    # Personne n'a rien recu : l'etat « deja vu » n'avance pas, les nouveautes
+    # repartiront au passage suivant.
+    delivered = not sent or any(sent.values())
+    failed = ", ".join(name for name, ok in sent.items() if not ok)
+    if not delivered:
+        print(f"ERREUR: aucun envoi n'a abouti ({failed})", file=sys.stderr)
+    elif failed:
+        print(f"ATTENTION: envoi partiel, échec sur : {failed}", file=sys.stderr)
 
     STATE.write_text(
         json.dumps(
             {
                 "updated": dt.datetime.now().isoformat(timespec="seconds"),
-                "seen": current,
-                "seats": seats,
+                "seen": {**kept, **current} if delivered else previous,
+                "seats": saved_seats if delivered else previous_seats,
                 "history": history,
             },
             ensure_ascii=False,
@@ -844,8 +882,8 @@ def main() -> int:
         ),
         encoding="utf-8",
     )
-    ping_healthcheck(cfg)
-    return 0
+    ping_healthcheck(cfg, "" if delivered else "/fail")
+    return 0 if delivered else 1
 
 
 if __name__ == "__main__":

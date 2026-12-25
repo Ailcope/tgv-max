@@ -27,6 +27,14 @@ Corollaire à garder en tête : `od_happy_card = "OUI"` veut dire « il y avait
 une place à l'export », pas « il y en a une maintenant ». L'alerte dit où
 regarder, la réservation se confirme sur SNCF Connect.
 
+L'inverse est tout aussi vrai : le dataset marque « NON » beaucoup de trains qui
+ont des places. Avec un relais configuré, `watch.py` charge donc **tous** les
+trains du trajet et garde ceux que le relais dit ouverts, avec leur nombre de
+places ; un train que le relais ne liste pas est complet. Le relais est appelé
+une fois par couple de gares et par date, un appel à la fois. S'il échoue pour
+un couple, le bulletin se rabat sur l'open data pour ce couple, le signale
+(« non vérifié en direct ») et conserve ce qu'il savait la veille.
+
 ## Mise en route
 
 ```sh
@@ -61,9 +69,9 @@ Puis en cron :
 | --- | --- |
 | `watch[]` | Les trajets suivis. `from`/`to` sont les libellés **exacts** du dataset (`"PARIS (intramuros)"`), `weekdays` suit `date.weekday()` (0 = lundi, 6 = dimanche). `after`/`before` filtrent l'heure de départ. |
 | `ntfy[]` | Une cible ou une liste. Chacune accepte `user`/`password` (Basic) ou `token` (Bearer, pour ntfy.sh). `max_bytes` (3800 par défaut) coupe le corps avant la limite de ntfy. Une cible en panne ne prive pas les autres. |
-| `freeplaces` | Optionnel. `relay_url` pointe le relais « places libres » (voir `ops/freeplaces-relay/`). `threshold` est le nombre de places à partir duquel un train suivi est signalé (5 par défaut). `horizon_days` limite les appels au relais aux N prochains jours (14 par défaut). Sans cette clé, seules les ouvertures et les disparitions sont surveillées. |
+| `freeplaces` | Optionnel. `relay_url` pointe le relais « places libres » (voir `ops/freeplaces-relay/`). `threshold` est le nombre de places à partir duquel un train suivi est signalé (5 par défaut). `horizon_days` limite les appels au relais aux N prochains jours (31 par défaut, le maximum du relais) ; au-delà, open data seul, signalé comme non vérifié. Sans cette clé, seules les ouvertures et les disparitions de l'open data sont surveillées. |
 | `mail` | Optionnel. Poste le message en JSON sur un relais HTTP qui le remet à un serveur mail. Utile quand la machine n'a aucune sortie SMTP, ce qui est le cas derrière la plupart des box (port 25 bloqué). |
-| `healthcheck_url` | Optionnel. Ping de fin de passage (healthchecks.io ou équivalent) ; `/fail` est envoyé si le dataset est injoignable. `healthcheck_host` force l'en-tête `Host` quand le ping passe par l'IP locale du serveur. |
+| `healthcheck_url` | Optionnel. Ping de fin de passage (healthchecks.io ou équivalent) ; `/fail` est envoyé si le dataset est injoignable, ou si aucun canal (mail, ntfy) n'a abouti. `healthcheck_host` force l'en-tête `Host` quand le ping passe par l'IP locale du serveur. |
 
 `state.json` est écrit à côté du script : c'est lui qui permet de ne notifier
 que les différences. Le supprimer provoque une notification de tout ce qui est
@@ -79,6 +87,9 @@ ouvert au prochain passage.
 - **Vider l'état sur une panne réseau** : si le dataset est injoignable, le
   script sort en erreur en conservant ce qu'il savait, plutôt que d'annoncer la
   disparition de tout.
+- **Perdre une nouveauté sur un envoi raté** : si ni le mail ni ntfy n'aboutit,
+  l'état « déjà vu » n'avance pas et le passage sort en erreur ; les nouveautés
+  repartent au suivant. Un canal sur deux en échec est seulement journalisé.
 - **Casser les accents** : ntfy lit ses en-têtes en latin-1 et renvoie 400 sur
   de l'UTF-8 brut, les titres sont donc encodés en RFC 2047.
 - **Répéter qu'un train est presque plein** : seule la traversée du seuil est
@@ -96,7 +107,11 @@ qu'un « oui / non ». Le nombre de places vient du service du MAX Planner, qui
 refuse les appels extérieurs et se joint donc par le relais.
 
 C'est un supplément, pas une dépendance : `relay_url` absent, ou relais en
-panne, et le script continue d'annoncer les ouvertures et les disparitions.
+panne, et le script continue d'annoncer les ouvertures et les disparitions
+d'après l'open data.
+
+Tests, sans réseau ni envoi :
+`python3 -m unittest discover -s ops -p 'test_*.py'`.
 
 ## L'historique des trajets suivis
 
