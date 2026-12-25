@@ -54,7 +54,7 @@ Le bulletin quotidien (`ops/watch.py`, cron 07:15) et sa configuration sont déc
 Le jeu ouvert (exporté vers 06:25) marque « complets » des trains qui ont des places, sur toute la fenêtre. Le site confirme donc les trains auprès du relais, de J à J+30 :
 
 1. Trajet : les 31 jours du calendrier (un appel par jour et par couple de gares), puis jusqu'à 40 appels pour une recherche avec correspondance.
-2. Où partir : les 12 premières gares affichées, puis chaque gare qu'on ouvre. La carte et le tableau « 31 jours » s'appuient sur le jeu ouvert et le disent.
+2. Où partir : les 12 premières gares affichées, puis chaque gare qu'on ouvre. La carte s'appuie sur le jeu ouvert et le dit.
 3. Aller-retour : les jours utiles à la formule, dans les deux sens.
 
 Une journée non vérifiée est signalée comme telle, jamais annoncée « complète ». Trois échecs de suite mettent les appels en attente dix secondes ; si l'essai suivant échoue aussi, ils s'arrêtent une minute (« Revérifier » lève cette coupure). Après un 429 ou un 503, un seul appel part à la fois et les suivants s'espacent. Un écran quitté cesse d'interroger le relais et reprend au retour. Le relais ne traite qu'une requête à la fois et garde ses réponses 20 minutes ; la page aussi, avec l'heure de la mesure. Le service worker ne garde jamais `/freeplaces/`.
@@ -65,3 +65,5 @@ Conf nginx (hors dépôt : `/opt/tgvmax/nginx.conf`, en place depuis le 21/12/20
 2. `sw.js` et `index.html` partent avec `Cache-Control: no-cache`. Avec les 7 jours des autres fichiers, une mise à jour mettrait des jours à arriver.
 
 Après un changement : `docker exec tgvmax nginx -t && docker exec tgvmax nginx -s reload`. Le fichier est monté seul : l'éditer en place, un `mv` par-dessus ne serait pas vu du conteneur.
+
+Surveillance (hc, sondes toutes les 5 minutes depuis pve1) : `svc_tgvmax` pour le site, `svc_tgvmax_relais` pour le relais, par `http://192.168.1.209:8087/freeplaces/health`, `cron_tgvmax_alert` pour le bulletin. Alerte après deux échecs de suite.
