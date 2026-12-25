@@ -47,7 +47,7 @@ cp -a dist.avant-AAAAMMJJ/. src/dist/
 
 ## 5. Le reste du CT
 
-Le bulletin quotidien (`ops/watch.py`, cron 07:15) et sa configuration sont décrits dans `ops/README.md`. La seule variable lue par le site est `VITE_FREEPLACES_RELAY`, au build, depuis `.env.production`.
+Le bulletin quotidien (`ops/watch.py`) est arrêté depuis le 25/12/2026 ; il est décrit dans `ops/README.md`. La seule variable lue par le site est `VITE_FREEPLACES_RELAY`, au build, depuis `.env.production`.
 
 ## 6. Le direct
 
@@ -66,4 +66,4 @@ Conf nginx (hors dépôt : `/opt/tgvmax/nginx.conf`, en place depuis le 21/12/20
 
 Après un changement : `docker exec tgvmax nginx -t && docker exec tgvmax nginx -s reload`. Le fichier est monté seul : l'éditer en place, un `mv` par-dessus ne serait pas vu du conteneur.
 
-Surveillance (hc, sondes toutes les 5 minutes depuis pve1) : `svc_tgvmax` pour le site, `svc_tgvmax_relais` pour le relais, par `http://192.168.1.209:8087/freeplaces/health`, `cron_tgvmax_alert` pour le bulletin. Alerte après deux échecs de suite.
+Surveillance (hc, sondes toutes les 5 minutes depuis pve1) : `svc_tgvmax` pour le site, `svc_tgvmax_relais` pour le relais, par une vraie recherche (Paris Lyon, le lendemain) à travers le nginx du site : sans visiteur, `/health` resterait vert avec un Firefox en panne. Alerte après deux échecs de suite. `cron_tgvmax_alert` (bulletin) est en pause.

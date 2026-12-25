@@ -52,6 +52,11 @@ Puis en cron :
 
 ## En production (pve1, CT 206)
 
+**Arrêté depuis le 25/12/2026.** La ligne de `/etc/cron.d/tgvmax-alert` est commentée
+(`#DOWN-20261225`) et la sonde hc « Cron alerte TGVmax (206) » est en pause. Pour le
+relancer : retirer ce préfixe et sortir la sonde de pause. `config.json` et `state.json`
+sont restés en place.
+
 1. Le code est le clone `/opt/tgvmax/src` (branche `deploy/ailcope`), le même
    qui sert à construire le site.
 2. `/opt/tgvmax-alert` est un lien vers `/opt/tgvmax/src/ops` : le cron et le
