@@ -39,6 +39,8 @@ export class WindowCalendar {
     ]);
     windowDates(start).forEach((date, i) => {
       const d = addDays(start, i);
+      // Le mois ne s'écrit qu'au premier jour affiché et au premier du mois.
+      const withMonth = i === 0 || d.getDate() === 1;
       const cell = el(
         "button",
         {
@@ -47,13 +49,11 @@ export class WindowCalendar {
           onclick: () => this.onPick(date),
         },
         [
-          // Le mois ne s'écrit qu'au premier jour affiché et au premier du mois.
           el("span", {
-            class: "day-num",
-            text:
-              i === 0 || d.getDate() === 1
-                ? `${d.getDate()}/${String(d.getMonth() + 1).padStart(2, "0")}`
-                : String(d.getDate()),
+            class: withMonth ? "day-num has-month" : "day-num",
+            text: withMonth
+              ? `${d.getDate()}/${String(d.getMonth() + 1).padStart(2, "0")}`
+              : String(d.getDate()),
           }),
           el("span", { class: "day-count" }),
         ],
