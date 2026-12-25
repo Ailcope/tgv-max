@@ -14,8 +14,18 @@ export const MAX_PENDING = 20;
 export const CACHE_MAX = 500;
 /** Délai maximal d'un appel amont : au-delà, la file resterait bloquée. */
 export const FETCH_TIMEOUT_MS = 15_000;
-/** Échecs amont de suite à partir desquels `/health` se déclare en panne. */
+/** Délai maximal pour ouvrir une session, et répit après une ouverture ratée. */
+export const OPEN_TIMEOUT_MS = 90_000;
+export const REOPEN_AFTER_MS = 30_000;
+/** `/health` se déclare en panne après tant d'échecs de suite, et tant de temps sans succès. */
 export const UNHEALTHY_AFTER = 5;
+export const UNHEALTHY_SILENCE_MS = 10 * 60_000;
+/** Codes amont qui refusent la demande (couple inconnu, date) sans rien dire du service. */
+export const REFUSED = new Set([400, 404, 422]);
+/** Un refus est retenu quelques minutes : il coûterait sinon un appel à chaque visiteur. */
+export const REFUSED_TTL_MS = 5 * 60_000;
+/** Les navigateurs ne gardent une réponse qu'un instant : le relais a son propre cache. */
+const BROWSER_MAX_AGE_S = 60;
 /** Base fictive : l'URL de la requête ne doit jamais dépendre de `Host`. */
 const URL_BASE = "http://relais.local";
 
@@ -91,32 +101,75 @@ export class BusyError extends Error {
   }
 }
 
+/** Erreur : le service amont refuse cette demande-là. Ce n'est pas une panne. */
+export class RefusedError extends Error {
+  constructor(status) {
+    super(`refus du service amont (${status})`);
+    this.name = "RefusedError";
+  }
+}
+
+/** Ferme le navigateur d'une page, sans attendre : figé, il retiendrait la file. */
+function closeBrowser(page) {
+  page
+    ?.context()
+    .browser()
+    ?.close()
+    .catch(() => {});
+}
+
+/** Rend la promesse, ou lève si elle dépasse le délai. */
+function within(promise, ms, message) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Les appels amont, depuis le contexte d'une page gardée ouverte. `openPage()`
  * en ouvre une. La page (et son navigateur) est jetée dès qu'elle devient
- * suspecte, pour que l'appel suivant rouvre une session : 403, `evaluate` qui
- * lève, réponse non JSON ou délai dépassé.
+ * suspecte, pour que l'appel suivant rouvre une session : 401, 403, `evaluate`
+ * qui lève, réponse non JSON ou délai dépassé.
  */
-export function createFetcher({ openPage, timeoutMs = FETCH_TIMEOUT_MS }) {
+export function createFetcher({
+  openPage,
+  timeoutMs = FETCH_TIMEOUT_MS,
+  openTimeoutMs = OPEN_TIMEOUT_MS,
+  clock = Date.now,
+}) {
   let page = null;
+  let reopenAt = 0;
 
   function drop() {
     const old = page;
     page = null;
-    // Sans attendre : un navigateur figé ne doit pas retenir la file.
-    old
-      ?.context()
-      .browser()
-      ?.close()
-      .catch(() => {});
+    closeBrowser(old);
+  }
+
+  /** Ouvre une session. Après un échec, les appels en file n'attendent pas chacun leur tour. */
+  async function open() {
+    if (clock() < reopenAt) throw new Error("session indisponible, nouvel essai sous peu");
+    const opening = openPage();
+    try {
+      return await within(opening, openTimeoutMs, "ouverture de la session : délai dépassé");
+    } catch (err) {
+      reopenAt = clock() + REOPEN_AFTER_MS;
+      // Le navigateur qui finirait par arriver est refermé, pas oublié.
+      opening.then(closeBrowser, () => {});
+      throw err;
+    }
   }
 
   async function fetchProposals(origin, destination, date) {
-    if (!page || page.isClosed()) page = await openPage();
-    let timer;
+    if (!page || page.isClosed()) page = await open();
     let result;
     try {
-      result = await Promise.race([
+      // Une page figée ne déclenchera jamais son propre délai : `within` s'en charge.
+      result = await within(
         page.evaluate(
           // Exécutée dans la page : elle ne voit que ses arguments.
           async ([endpoint, o, d, when, ms]) => {
@@ -139,24 +192,21 @@ export function createFetcher({ openPage, timeoutMs = FETCH_TIMEOUT_MS }) {
           },
           [ENDPOINT, origin, destination, `${date}T00:00:00.000Z`, timeoutMs],
         ),
-        // Une page figée ne déclenchera jamais son propre délai.
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("service amont : délai dépassé")), timeoutMs);
-        }),
-      ]);
+        timeoutMs,
+        "service amont : délai dépassé",
+      );
     } catch (err) {
       drop();
       throw err;
-    } finally {
-      clearTimeout(timer);
     }
     if (result.invalid) {
       drop();
       throw new Error(`service amont ${result.status} : réponse non JSON`);
     }
     if (result.status !== 200) {
-      // Un 403 signifie que la session est tombée.
-      if (result.status === 403) drop();
+      if (REFUSED.has(result.status)) throw new RefusedError(result.status);
+      // La session est tombée.
+      if (result.status === 401 || result.status === 403) drop();
       throw new Error(`service amont ${result.status}`);
     }
     return result.body;
@@ -179,6 +229,7 @@ export function createService({
   clock = Date.now,
 }) {
   const cache = new BoundedCache(cacheMax, ttlMs, clock);
+  const refused = new BoundedCache(cacheMax, REFUSED_TTL_MS, clock);
   const inflight = new Map();
   let queue = Promise.resolve();
   let pending = 0;
@@ -189,6 +240,8 @@ export function createService({
     const key = `${origin}|${destination}|${date}`;
     const hit = cache.get(key);
     if (hit !== undefined) return Promise.resolve(hit);
+    const refusal = refused.get(key);
+    if (refusal !== undefined) return Promise.reject(refusal);
     if (inflight.has(key)) return inflight.get(key);
     if (pending >= maxPending) return Promise.reject(new BusyError());
 
@@ -202,11 +255,12 @@ export function createService({
         try {
           body = await fetchProposals(origin, destination, date);
         } catch (err) {
-          failures++;
+          if (err instanceof RefusedError) refused.set(key, err);
+          else failures++;
           throw err;
         }
         failures = 0;
-        lastSuccess = new Date(clock()).toISOString();
+        lastSuccess = clock();
         cache.set(key, body);
         return body;
       })
@@ -223,7 +277,13 @@ export function createService({
   return {
     proposals,
     stats: () => ({ cached: cache.size, pending }),
-    health: () => ({ healthy: failures < UNHEALTHY_AFTER, lastSuccess }),
+    health: () => ({
+      // Quelques ratés juste après un succès ne font pas une panne.
+      healthy:
+        failures < UNHEALTHY_AFTER ||
+        (lastSuccess !== null && clock() - lastSuccess < UNHEALTHY_SILENCE_MS),
+      lastSuccess: lastSuccess === null ? null : new Date(lastSuccess).toISOString(),
+    }),
   };
 }
 
@@ -231,7 +291,6 @@ export function createService({
 export function createHandler({
   service,
   allowOrigin = "*",
-  ttlMs = 20 * 60_000,
   now = () => new Date(),
   log = () => {},
 }) {
@@ -241,7 +300,7 @@ export function createHandler({
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": allowOrigin,
       // Seules les réponses réussies peuvent être gardées par un cache amont.
-      "Cache-Control": status === 200 ? `public, max-age=${Math.floor(ttlMs / 1000)}` : "no-store",
+      "Cache-Control": status === 200 ? `public, max-age=${BROWSER_MAX_AGE_S}` : "no-store",
       ...extraHeaders,
     });
     res.end(payload);
@@ -263,6 +322,9 @@ export function createHandler({
           "Access-Control-Max-Age": "86400",
         });
         return res.end();
+      }
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return send(res, 405, { error: "lecture seule" }, { Allow: "GET, OPTIONS" });
       }
       if (url.pathname === "/health") {
         const health = service.health();
@@ -295,6 +357,7 @@ export function createHandler({
           if (err instanceof BusyError) {
             return send(res, 503, { error: err.message }, { "Retry-After": "10" });
           }
+          if (err instanceof RefusedError) return send(res, 404, { error: err.message });
           log("échec", origin, destination, date, String(err.message));
           send(res, 502, { error: String(err.message) });
         });

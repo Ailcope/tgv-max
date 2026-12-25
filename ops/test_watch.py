@@ -233,6 +233,35 @@ class RelayOutage(Base):
         self.assertNotIn("en tension", self.mail()["subject"])
 
 
+
+class PlacesLibres(unittest.TestCase):
+    def test_cumule_un_numero_repete_comme_le_site(self):
+        body = {"proposals": [{"num": "6601", "count": 3}, {"num": "6601", "count": 4}]}
+        with mock.patch.object(watch, "get_json", lambda url: body):
+            self.assertEqual(watch.free_places(RELAY, "FRPLY", "FRLPD", day(1)), {"6601": 7})
+
+
+class EtatEcrit(Base):
+    def test_un_arret_en_cours_d_ecriture_garde_l_ancien_etat(self):
+        self.trains = [train("1")]
+        self.relay = {("FRPLY", "FRLPD", day(3)): {"1": 5}}
+        real = Path.write_text
+
+        def cut(path, text, **kw):
+            real(path, text[:10], **kw)
+            raise OSError("disque plein")
+
+        self.config.write_text(json.dumps(self.cfg), encoding="utf-8")
+        self.state.write_text('{"seen": {}}', encoding="utf-8")
+        with (
+            mock.patch.object(Path, "write_text", cut),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(OSError),
+        ):
+            watch.main()
+        self.assertEqual(self.saved(), {"seen": {}})
+
 class RelaisInjoignable(unittest.TestCase):
     """Un relais mort ne doit pas couter trente secondes par journee."""
 

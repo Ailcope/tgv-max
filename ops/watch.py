@@ -104,7 +104,8 @@ def free_places(relay: str, origin: str, destination: str, date: str) -> dict[st
         number = str(proposal.get("num") or "")
         count = proposal.get("count")
         if number and isinstance(count, int):
-            out[number] = count
+            # Un numero peut revenir (plusieurs types de place) : on cumule, comme le site.
+            out[number] = out.get(number, 0) + count
     return out
 
 
@@ -882,7 +883,10 @@ def main() -> int:
     elif failed:
         print(f"ATTENTION: envoi partiel, échec sur : {failed}", file=sys.stderr)
 
-    STATE.write_text(
+    # Ecrit a cote puis renomme : un arret en pleine ecriture laisserait sinon un
+    # fichier tronque, et le bulletin suivant repartirait de zero.
+    draft = STATE.with_name(STATE.name + ".tmp")
+    draft.write_text(
         json.dumps(
             {
                 "updated": dt.datetime.now().isoformat(timespec="seconds"),
@@ -895,6 +899,7 @@ def main() -> int:
         ),
         encoding="utf-8",
     )
+    draft.replace(STATE)
     ping_healthcheck(cfg, "" if delivered else "/fail")
     return 0 if delivered else 1
 

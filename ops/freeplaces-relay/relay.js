@@ -68,7 +68,7 @@ const { fetchProposals, drop } = createFetcher({ openPage });
  */
 const service = createService({ fetchProposals, ttlMs: TTL_MS });
 const server = http.createServer(
-  createHandler({ service, allowOrigin: ALLOW_ORIGIN, ttlMs: TTL_MS, log }),
+  createHandler({ service, allowOrigin: ALLOW_ORIGIN, log }),
 );
 
 server.listen(PORT, HOST, () => log(`relais places libres sur http://${HOST}:${PORT}`));

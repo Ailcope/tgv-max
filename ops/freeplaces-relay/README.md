@@ -50,15 +50,16 @@ Internet) : il se défend lui-même, en plus de la limite de débit de nginx.
 
 | Code | Sens                                                                                   |
 | ---- | -------------------------------------------------------------------------------------- |
-| 200  | Réponse du service amont, telle quelle (`Cache-Control: public, max-age=1200`)          |
+| 200  | Réponse du service amont, telle quelle (`Cache-Control: public, max-age=60`)            |
 | 400  | Code gare, date ou requête invalide, date hors de J à J+31 (`Cache-Control: no-store`)  |
-| 404  | Chemin inconnu                                                                          |
+| 404  | Chemin inconnu, ou demande refusée par le service amont (couple de gares inconnu)       |
+| 405  | Autre méthode que `GET`                                                                 |
 | 502  | Le service amont a échoué (403, session tombée, délai dépassé…) ; le journal porte le code HTTP |
 | 503  | Plus de 20 requêtes en attente ; en-tête `Retry-After: 10`. Sur `/health` : panne amont |
 
 `/health` rend `{"healthy":true,"lastSuccess":"2026-12-25T06:15:00.000Z","cached":N,"pending":N}`.
-Après 5 échecs amont de suite, il rend `healthy: false` en 503, jusqu'au premier
-succès. `lastSuccess` vaut `null` tant qu'aucun appel n'a abouti depuis le
+Il rend `healthy: false` en 503 après 5 échecs amont de suite **et** 10 minutes
+sans succès, jusqu'au succès suivant. Un refus (404) ne compte pas comme un échec. `lastSuccess` vaut `null` tant qu'aucun appel n'a abouti depuis le
 démarrage. L'URL de la requête
 est lue sans tenir compte de l'en-tête `Host`. Une exception non prévue est
 journalisée avec sa pile et arrête le processus (Docker le relance).
